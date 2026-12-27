@@ -120,8 +120,31 @@ function createStubClient() {
   };
 }
 
+function isValidHttpUrl(value) {
+  if (!value || typeof value !== 'string') return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function initSupabaseClient() {
+  const cleanUrl = typeof supabaseUrl === 'string' ? supabaseUrl.trim() : '';
+  const cleanKey = typeof supabaseAnonKey === 'string' ? supabaseAnonKey.trim() : '';
+  if (!isValidHttpUrl(cleanUrl) || !cleanKey) {
+    return createStubClient();
+  }
+  try {
+    return createClient(cleanUrl, cleanKey);
+  } catch (err) {
+    console.warn('[AI Studio] Could not initialize Supabase client — using offline stub:', err?.message || err);
+    return createStubClient();
+  }
+}
+
 // The anon key is meant to be public - it's safe in browser code. Real enforcement
 // (password hashing, sessions, rate limiting) happens on Supabase's servers, gated by
 // the Row Level Security rules you set up in the dashboard/SQL editor.
-export const supabase =
-  supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : createStubClient();
+export const supabase = initSupabaseClient();

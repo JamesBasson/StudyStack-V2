@@ -148,7 +148,13 @@ export function ClassListView({
         if (runningEndMax !== null) {
           const gap = ev.startMin - runningEndMax;
           if (gap >= 15) {
-            rows.push({ type: 'gap', key: `gap-${dayShort}-${ev.id}`, minutes: gap });
+            rows.push({
+              type: 'gap',
+              key: `gap-${dayShort}-${ev.id}`,
+              startMin: runningEndMax,
+              endMin: ev.startMin,
+              minutes: gap,
+            });
           }
         }
         rows.push({ type: 'event', key: ev.id, ev });
@@ -403,15 +409,28 @@ export function ClassListView({
         }
 
         .clv-day-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .clv-item {
           background: var(--bg-surface);
           border: 1px solid var(--border-color);
-          border-radius: 14px;
+          border-radius: 13px;
           overflow: hidden;
+          transition: border-color 0.14s ease, box-shadow 0.14s ease;
         }
-        .clv-item + .clv-item,
-        .clv-gap + .clv-item,
-        .clv-item + .clv-gap {
-          border-top: 1px solid var(--border-subtle);
+        .clv-item:hover {
+          border-color: var(--border-strong);
+          box-shadow: 0 2px 8px rgba(13, 27, 46, 0.04);
+        }
+        .clv-item.is-now {
+          border-color: #86efac;
+          background: #f4faf6;
+        }
+        .clv-item.is-clash {
+          border-color: #fecaca;
+          background: #fef8f8;
         }
 
         .clv-row-btn {
@@ -569,14 +588,66 @@ export function ClassListView({
           border-color: var(--border-strong);
         }
 
-        /* Quiet Free-Time Gap Row */
+        /* Standalone Free-Slot Block */
         .clv-gap {
-          padding: 10px 18px 10px 106px;
-          font-size: 12.5px;
-          font-weight: 500;
-          color: var(--text-muted);
-          background: #fafbfd;
+          display: grid;
+          grid-template-columns: 74px minmax(0, 1fr);
+          align-items: center;
+          gap: 14px;
+          padding: 12px 18px;
+          border-radius: 13px;
+          border: 1.5px dashed var(--border-strong);
+          background: #f8fafc;
+          color: var(--text-secondary);
           font-variant-numeric: tabular-nums;
+        }
+        .clv-gap-time {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          font-family: var(--font-mono);
+          font-variant-numeric: tabular-nums;
+        }
+        .clv-gap-start {
+          font-size: 13.5px;
+          font-weight: 600;
+          color: var(--text-muted);
+          line-height: 1.2;
+        }
+        .clv-gap-main {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          min-width: 0;
+        }
+        .clv-gap-icon {
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
+          background: #eef2f7;
+          color: var(--text-muted);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+        }
+        .clv-gap-text {
+          display: flex;
+          flex-direction: column;
+          gap: 1px;
+          min-width: 0;
+        }
+        .clv-gap-title {
+          font-size: 13.5px;
+          font-weight: 600;
+          color: var(--text-secondary);
+          line-height: 1.25;
+        }
+        .clv-gap-sub {
+          font-size: 12px;
+          color: var(--text-muted);
+          font-family: var(--font-mono);
+          line-height: 1.3;
         }
 
         /* Empty / Free Day State */
@@ -652,7 +723,13 @@ export function ClassListView({
             min-height: 44px;
             text-align: center;
           }
-          .clv-gap { padding: 9px 14px 9px 80px; }
+          .clv-gap {
+            grid-template-columns: 58px minmax(0, 1fr);
+            gap: 10px;
+            padding: 11px 12px;
+          }
+          .clv-gap-start { font-size: 12.5px; }
+          .clv-gap-icon { width: 26px; height: 26px; }
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -771,7 +848,22 @@ export function ClassListView({
                     if (row.type === 'gap') {
                       return (
                         <div key={row.key} className="clv-gap">
-                          Free for {formatDuration(row.minutes)}
+                          <div className="clv-gap-time">
+                            <span className="clv-gap-start">{formatClock(row.startMin)}</span>
+                          </div>
+                          <div className="clv-gap-main">
+                            <span className="clv-gap-icon" aria-hidden="true">
+                              <Icons.Coffee />
+                            </span>
+                            <div className="clv-gap-text">
+                              <span className="clv-gap-title">
+                                Free for {formatDuration(row.minutes)}
+                              </span>
+                              <span className="clv-gap-sub">
+                                {formatClock(row.startMin)}–{formatClock(row.endMin)}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       );
                     }

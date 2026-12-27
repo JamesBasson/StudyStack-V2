@@ -1053,6 +1053,32 @@ function App() {
           position: relative;
         }
 
+        .header-feedback-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          height: 36px;
+          padding: 0 11px;
+          border-radius: 9px;
+          border: 1px solid #bfdbfe;
+          background: #eff6ff;
+          color: #0d3460;
+          font-family: var(--font-sans);
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease;
+          white-space: nowrap;
+        }
+        .header-feedback-btn:hover {
+          background: #dbeafe;
+          border-color: #93c5fd;
+        }
+        @media (max-width: 640px) {
+          .header-feedback-btn { padding: 0 9px; }
+          .header-feedback-label { display: none; }
+        }
+
         .header-center-tabs {
           display: inline-flex;
           align-items: center;
@@ -2514,6 +2540,18 @@ function App() {
         )}
 
         <div className="header-actions">
+          <button
+            type="button"
+            className="header-feedback-btn"
+            aria-label="Suggest a feature or report a bug"
+            title="Suggest a feature or report a bug"
+            onClick={() => navigateTo('feedback')}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span className="header-feedback-label">Feedback</span>
+          </button>
           <div className="user-menu-wrap" ref={menuRef}>
             <button
               type="button"

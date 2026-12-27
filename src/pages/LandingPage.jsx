@@ -1421,6 +1421,57 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
         @media (hover: none) {
           .landing-nav-cta:hover, .hero-primary-btn:hover, .friends-cta-btn:hover, .banner-btn:hover { transform: none; }
         }
+        .faq-feedback-callout {
+          margin-top: 28px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 16px;
+          flex-wrap: wrap;
+          padding: 18px 22px;
+          background: #ffffff;
+          border: 1px solid #e2e7ef;
+          border-radius: 12px;
+        }
+        .faq-feedback-copy {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+        .faq-feedback-copy strong {
+          font-size: 14.5px;
+          font-weight: 700;
+          color: #0d1b2e;
+        }
+        .faq-feedback-copy span {
+          font-size: 13.5px;
+          color: #52627a;
+        }
+        .faq-feedback-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          background: #eff6ff;
+          color: #0d3460;
+          border: 1px solid #bfdbfe;
+          border-radius: 9px;
+          padding: 10px 16px;
+          font: inherit;
+          font-size: 13.5px;
+          font-weight: 600;
+          text-decoration: none;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease;
+          white-space: nowrap;
+        }
+        .faq-feedback-btn:hover {
+          background: #dbeafe;
+          border-color: #93c5fd;
+        }
+        @media (max-width: 640px) {
+          .faq-feedback-callout { padding: 16px; }
+          .faq-feedback-btn { width: 100%; justify-content: center; min-height: 44px; }
+        }
         @media (prefers-reduced-motion: reduce) {
           .landing-root *, .landing-root *::before, .landing-root *::after { transition: none !important; }
         }
@@ -1441,6 +1492,9 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
           <a href="#how-it-works" className="landing-nav-link" onClick={handleNavClick('how-it-works')}>How it works</a>
           <a href="#features" className="landing-nav-link" onClick={handleNavClick('features')}>Features</a>
           <a href="#friends" className="landing-nav-link" onClick={handleNavClick('friends')}>Friends</a>
+          <NavLink view="feedback" className="landing-nav-link landing-nav-link-btn" onNavigate={onNavigate}>
+            Feedback
+          </NavLink>
         </div>
 
         <div className="landing-nav-actions">
@@ -1479,6 +1533,7 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
           <a href="#features" onClick={handleNavClick('features')}>Features</a>
           <a href="#friends" onClick={handleNavClick('friends')}>Friends</a>
           <a href="#faq" onClick={handleNavClick('faq')}>FAQ</a>
+          <NavLink view="feedback" onNavigate={(v) => { setMenuOpen(false); onNavigate?.(v); }}>Suggest a feature / report bug</NavLink>
         </div>
       )}
 
@@ -1961,6 +2016,19 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
               );
             })}
           </div>
+
+          <div className="faq-feedback-callout">
+            <div className="faq-feedback-copy">
+              <strong>Have an idea or spotted a bug?</strong>
+              <span>Tell us what to build next or report a module that parsed wrong — no account needed.</span>
+            </div>
+            <NavLink view="feedback" onNavigate={onNavigate} className="faq-feedback-btn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+              <span>Suggest a feature →</span>
+            </NavLink>
+          </div>
         </div>
       </section>
 
@@ -1976,6 +2044,9 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
           </button>
           <NavLink view="books" onNavigate={onNavigate} className="banner-btn banner-btn-outline">
             <span>Browse textbooks</span>
+          </NavLink>
+          <NavLink view="feedback" onNavigate={onNavigate} className="banner-btn banner-btn-outline">
+            <span>Suggest a feature</span>
           </NavLink>
         </div>
       </div>

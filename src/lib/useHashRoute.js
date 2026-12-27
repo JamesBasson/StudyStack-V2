@@ -9,6 +9,7 @@ const PATH_TO_VIEW = {
   '/generator': 'generator',
   '/guide/up-timetable-pdf': 'guide',
   '/feedback': 'feedback',
+  '/admin': 'admin',
 };
 const VIEW_TO_PATH = {
   landing: '/',
@@ -19,6 +20,7 @@ const VIEW_TO_PATH = {
   generator: '/generator',
   guide: '/guide/up-timetable-pdf',
   feedback: '/feedback',
+  admin: '/admin',
 };
 
 // Hash alias so old /#textbooks links still work.

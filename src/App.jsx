@@ -10,6 +10,8 @@ import { BooksPage } from './pages/BooksPage.jsx';
 import { LegalPage } from './pages/LegalPage.jsx';
 import { GuidePage } from './pages/GuidePage.jsx';
 import { FeedbackPage } from './pages/FeedbackPage.jsx';
+import { AdminPage } from './pages/AdminPage.jsx';
+import { installErrorTracking, trackError, trackEvent } from './lib/analytics.js';
 import { clearAuthLanding, getAuthLanding, getSession, onSessionChange, signOut } from './lib/auth.js';
 import {
   clearLocalTimetable,
@@ -68,6 +70,25 @@ function App() {
       stop();
     };
   }, []);
+
+  useEffect(() => {
+    return installErrorTracking();
+  }, []);
+
+  useEffect(() => {
+    const viewPaths = {
+      landing: '/',
+      books: '/books',
+      terms: '/terms',
+      privacy: '/privacy',
+      auth: '/login',
+      generator: '/generator',
+      guide: '/guide/up-timetable-pdf',
+      feedback: '/feedback',
+      admin: '/admin',
+    };
+    trackEvent('page_view', { view: currentView }, { path: viewPaths[currentView] || '/' });
+  }, [currentView]);
 
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'grid'
   const [uploadState, setUploadState] = useState('idle'); // 'idle' | 'processing' | 'done'
@@ -267,6 +288,15 @@ function App() {
     if (res.selectedGroupsMap && Object.keys(res.selectedGroupsMap).length > 0) {
       setSelectedGroups(res.selectedGroupsMap);
     }
+
+    trackEvent('timetable_generated', {
+      preference: pref,
+      semester: sem,
+      modules: mods.length,
+      has_clashes: Boolean(res.hasClashes),
+      clash_count: Number(res.clashCount || 0),
+      clash_override: Boolean(res.clashOverride),
+    });
     return res;
   };
 
@@ -298,6 +328,9 @@ function App() {
       let res = null;
       try {
         res = runSolverNow(targetModules, targetSemester, targetPref, targetMixable, solverOptions);
+      } catch (err) {
+        trackError('solver', err, { semester: targetSemester || selectedSemester || '' });
+        throw err;
       } finally {
         setBusyLabel('');
       }
@@ -502,6 +535,7 @@ function App() {
       goToAuth('friends');
       return;
     }
+    trackEvent('friends_opened');
     share.openModal();
   };
 
@@ -715,8 +749,11 @@ function App() {
       setSelectedModuleFilter('ALL');
 
       initSetup(data.records);
+      trackEvent('pdf_parsed', { records: data.records?.length || 0 });
     } catch (e) {
       console.error('Client-side PDF parse error:', e);
+      trackEvent('pdf_parse_failed');
+      trackError('pdf_parse', e);
       setUploadError('Error parsing PDF: ' + (e.message || 'unknown error'));
       setSelectedFileName(previousFileName);
       setUploadState(previousState === 'processing' ? 'idle' : previousState);
@@ -756,8 +793,10 @@ function App() {
         schedulePreference,
         selectedModuleFilter,
       });
+      trackEvent('pdf_exported', { semester: selectedSemester, preference: schedulePreference });
     } catch (err) {
       console.error('PDF export failed:', err);
+      trackError('pdf_export', err);
     } finally {
       setIsExporting(false);
     }
@@ -790,6 +829,9 @@ function App() {
   }
   if (currentView === 'feedback') {
     return <FeedbackPage session={session} onNavigate={navigateTo} />;
+  }
+  if (currentView === 'admin') {
+    return <AdminPage onNavigate={navigateTo} />;
   }
   if (currentView === 'terms' || currentView === 'privacy') {
     return <LegalPage page={currentView} onNavigate={navigateTo} />;

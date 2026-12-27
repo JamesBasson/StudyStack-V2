@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient.js';
+import { trackError, trackEvent } from './analytics.js';
 
 export const FEEDBACK_KINDS = [
   { id: 'feature', label: 'Feature suggestion' },
@@ -83,6 +84,7 @@ export async function submitFeedback(input) {
     });
 
   if (error) {
+    trackError('feedback', error.message || 'Feedback insert failed', { area: validated.area });
     const msg = String(error.message || '').toLowerCase();
     if (error.code === '42P01' || msg.includes('feedback_reports')) {
       throw new Error('Feedback storage is not set up yet. Please try again shortly.');
@@ -93,5 +95,6 @@ export async function submitFeedback(input) {
     throw new Error('Could not send your report right now. Please try again in a moment.');
   }
 
+  trackEvent('feedback_submitted', { kind: validated.kind, area: validated.area });
   return validated;
 }

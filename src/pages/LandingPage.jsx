@@ -2003,6 +2003,9 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
               <a href="#features" className="footer-link-item" onClick={handleNavClick('features')}>Features</a>
               <a href="#friends" className="footer-link-item" onClick={handleNavClick('friends')}>Friends</a>
               <a href="#faq" className="footer-link-item" onClick={handleNavClick('faq')}>FAQ</a>
+              <NavLink view="feedback" onNavigate={onNavigate} className="footer-link-item">
+                Feedback &amp; bugs
+              </NavLink>
               <button type="button" className="footer-action-btn" onClick={onLaunchGenerator}>
                 Open generator →
               </button>

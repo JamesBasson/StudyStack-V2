@@ -9,6 +9,7 @@ import { EmailConfirmedPage } from './pages/EmailConfirmedPage.jsx';
 import { BooksPage } from './pages/BooksPage.jsx';
 import { LegalPage } from './pages/LegalPage.jsx';
 import { GuidePage } from './pages/GuidePage.jsx';
+import { FeedbackPage } from './pages/FeedbackPage.jsx';
 import { clearAuthLanding, getAuthLanding, getSession, onSessionChange, signOut } from './lib/auth.js';
 import {
   clearLocalTimetable,
@@ -786,6 +787,9 @@ function App() {
   }
   if (currentView === 'guide') {
     return <GuidePage onNavigate={navigateTo} />;
+  }
+  if (currentView === 'feedback') {
+    return <FeedbackPage session={session} onNavigate={navigateTo} />;
   }
   if (currentView === 'terms' || currentView === 'privacy') {
     return <LegalPage page={currentView} onNavigate={navigateTo} />;
@@ -2603,6 +2607,19 @@ function App() {
                   )}
 
                   <div className="menu-section">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item-btn"
+                      onClick={() => { setMenuOpen(false); navigateTo('feedback'); }}
+                    >
+                      <span className="menu-item-left">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                        </svg>
+                        <span>Feedback &amp; bugs</span>
+                      </span>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"

@@ -107,12 +107,10 @@ function App() {
   const fileInputRef = useRef(null);
   const menuRef = useRef(null);
   const solverTimerRef = useRef(null);
-  const clashNoticeTimerRef = useRef(null);
   const pendingAuthIntentRef = useRef(null); // null | 'friends' | 'sync'
 
   useEffect(() => () => {
     if (solverTimerRef.current) clearTimeout(solverTimerRef.current);
-    if (clashNoticeTimerRef.current) clearTimeout(clashNoticeTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -278,10 +276,6 @@ function App() {
   };
 
   const dismissClashNotice = () => {
-    if (clashNoticeTimerRef.current) {
-      clearTimeout(clashNoticeTimerRef.current);
-      clashNoticeTimerRef.current = null;
-    }
     setClashNotice(null);
   };
 
@@ -319,10 +313,6 @@ function App() {
                 message: `This happens to many students. Every combination has a clash, so we automatically built the timetable with the fewest possible clashes (${res.clashCount} ${clashWord}). You can still override this to aim for Early Friday or another style if you prefer.`,
               }
         );
-        clashNoticeTimerRef.current = setTimeout(() => {
-          clashNoticeTimerRef.current = null;
-          setClashNotice(null);
-        }, 3800);
       }
     }, 40);
   };

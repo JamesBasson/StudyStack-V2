@@ -598,85 +598,42 @@ function compareCoreStats(a, b, normPreference) {
 }
 
 /**
- * Finds best-effort assignment when 0 zero-clash solutions exist.
- * Minimizes total overlapping clash minutes across all units.
+ * Evaluates a complete assignment for clashes and returns stats + clash list.
  */
-function findMinimumClashAssignment(decisionUnits, normPreference) {
-  const chosenOptions = [];
+function buildClashReport(chosenOptions, normPreference) {
   const chosenMeetings = [];
-  const selectedGroupsMap = {};
   const clashTracker = [];
+  let totalClashMinutes = 0;
 
-  for (const unit of decisionUnits) {
-    let bestOpt = unit.options[0];
-    let bestScore = Infinity;
+  for (const opt of chosenOptions) {
+    for (const m of opt.meetings) {
+      const mWithMeta = {
+        ...m,
+        module: opt.module,
+        activity: opt.activity,
+        period: opt.period,
+        group: opt.group
+      };
 
-    for (const opt of unit.options) {
-      let clashMinutes = 0;
-      for (const m1 of opt.meetings) {
-        for (const m2 of chosenMeetings) {
-          clashMinutes += getOverlapMinutes(m1, m2);
+      for (const existing of chosenMeetings) {
+        if (doMeetingsOverlap(mWithMeta, existing)) {
+          totalClashMinutes += getOverlapMinutes(mWithMeta, existing);
+          clashTracker.push({
+            moduleA: opt.module,
+            activityA: opt.activity,
+            periodA: opt.period,
+            groupA: opt.group,
+            meetingA: mWithMeta,
+            moduleB: existing.module,
+            activityB: existing.activity,
+            periodB: existing.period,
+            groupB: existing.group,
+            meetingB: existing,
+            conflictReason: `${opt.module} (${opt.period || opt.activity} · ${opt.group}) on ${mWithMeta.day} ${mWithMeta.time} overlaps with ${existing.module} (${existing.period || existing.activity} · ${existing.group}) on ${existing.day} ${existing.time}`
+          });
         }
       }
-
-      let score = clashMinutes * 1000;
-      if (normPreference === 'free_day') {
-        const fridayMeetings = opt.meetings.filter(m => m.day === 'Friday');
-        score += fridayMeetings.length * 100;
-      } else if (normPreference === 'early_friday') {
-        const fridayMeetings = opt.meetings.filter(m => m.day === 'Friday');
-        if (fridayMeetings.length > 0) {
-          score += Math.max(...fridayMeetings.map(m => m.endMinutes));
-        }
-      } else if (normPreference === 'afternoon') {
-        const avgStart = opt.meetings.reduce((s, m) => s + m.startMinutes, 0) / (opt.meetings.length || 1);
-        score -= avgStart;
-      } else {
-        const avgStart = opt.meetings.reduce((s, m) => s + m.startMinutes, 0) / (opt.meetings.length || 1);
-        score += avgStart;
-      }
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestOpt = opt;
-      }
-    }
-
-    if (bestOpt) {
-      chosenOptions.push(bestOpt);
-      selectedGroupsMap[bestOpt.unitKey] = bestOpt.group;
-      if (!bestOpt.unitKey.includes('_L_')) {
-        selectedGroupsMap[`${unit.module}_${unit.activity}`] = bestOpt.group;
-      }
-
-      for (const m of bestOpt.meetings) {
-        const mWithMeta = { 
-          ...m, 
-          module: unit.module, 
-          activity: unit.activity, 
-          period: bestOpt.period,
-          group: bestOpt.group 
-        };
-
-        for (const existing of chosenMeetings) {
-          if (doMeetingsOverlap(mWithMeta, existing)) {
-            clashTracker.push({
-              moduleA: unit.module,
-              activityA: unit.activity,
-              periodA: bestOpt.period,
-              groupA: bestOpt.group,
-              meetingA: mWithMeta,
-              moduleB: existing.module,
-              activityB: existing.activity,
-              periodB: existing.period,
-              groupB: existing.group,
-              meetingB: existing,
-              conflictReason: `${unit.module} (${bestOpt.period || unit.activity} · ${bestOpt.group}) on ${mWithMeta.day} ${mWithMeta.time} overlaps with ${existing.module} (${existing.period || existing.activity} · ${existing.group}) on ${existing.day} ${existing.time}`
-            });
-          }
-        }
-        chosenMeetings.push(mWithMeta);
-      }
+      chosenMeetings.push(mWithMeta);
     }
   }
 
@@ -686,8 +643,239 @@ function findMinimumClashAssignment(decisionUnits, normPreference) {
     ...stats,
     selectedGroupsMap: stats.selectedGroupsMap,
     clashes: clashTracker,
+    clashCount: clashTracker.length,
+    totalClashMinutes,
     hasClashes: clashTracker.length > 0
   };
+}
+
+function greedyClashAssignment(orderedUnits, normPreference, targetFreeDay = null, overrideMode = false) {
+  const chosenOptions = [];
+  const chosenMeetings = [];
+  let totalClashes = 0;
+  let totalClashMinutes = 0;
+
+  for (const unit of orderedUnits) {
+    let bestOpt = unit.options[0];
+    let bestScore = Infinity;
+    let bestAddedClashes = 0;
+    let bestAddedMinutes = 0;
+
+    for (const opt of unit.options) {
+      let clashCount = 0;
+      let clashMinutes = 0;
+      for (const m1 of opt.meetings) {
+        for (const m2 of chosenMeetings) {
+          if (doMeetingsOverlap(m1, m2)) {
+            clashCount++;
+            clashMinutes += getOverlapMinutes(m1, m2);
+          }
+        }
+      }
+
+      let prefPenalty = 0;
+      const avgStart = opt.meetings.reduce((s, m) => s + m.startMinutes, 0) / (opt.meetings.length || 1);
+      if (normPreference === 'free_day') {
+        if (targetFreeDay && opt.meetings.some(m => m.day === targetFreeDay)) {
+          prefPenalty += overrideMode ? 100000 : 120;
+        }
+        const fridayMeetings = opt.meetings.filter(m => m.day === 'Friday');
+        prefPenalty += fridayMeetings.length * (overrideMode ? 40 : 100);
+      } else if (normPreference === 'early_friday') {
+        const fridayMeetings = opt.meetings.filter(m => m.day === 'Friday');
+        if (fridayMeetings.length > 0) {
+          const maxEnd = Math.max(...fridayMeetings.map(m => m.endMinutes || (m.startMinutes + (m.durationMinutes || 50))));
+          prefPenalty += overrideMode ? (maxEnd * 20 + fridayMeetings.length * 1500) : maxEnd;
+        }
+      } else if (normPreference === 'afternoon') {
+        prefPenalty += overrideMode ? (-avgStart * 12) : (-avgStart);
+      } else {
+        prefPenalty += overrideMode ? (avgStart * 12) : avgStart;
+      }
+
+      const score = overrideMode
+        ? prefPenalty + clashCount * 600 + clashMinutes * 4
+        : clashCount * 1000000 + clashMinutes * 1000 + prefPenalty;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestOpt = opt;
+        bestAddedClashes = clashCount;
+        bestAddedMinutes = clashMinutes;
+      }
+    }
+
+    if (bestOpt) {
+      chosenOptions.push(bestOpt);
+      totalClashes += bestAddedClashes;
+      totalClashMinutes += bestAddedMinutes;
+      for (const m of bestOpt.meetings) {
+        chosenMeetings.push({
+          ...m,
+          module: unit.module,
+          activity: unit.activity,
+          period: bestOpt.period,
+          group: bestOpt.group
+        });
+      }
+    }
+  }
+
+  return { chosenOptions, chosenMeetings, totalClashes, totalClashMinutes };
+}
+
+/**
+ * Finds best-effort assignment when 0 zero-clash solutions exist.
+ * Warm-starts with greedy passes, then runs bounded branch-and-bound to genuinely
+ * minimize total clash count and overlapping minutes (breaking ties by preference).
+ */
+function findMinimumClashAssignment(decisionUnits, normPreference) {
+  const MIN_CLASH_NODE_BUDGET = 150000;
+  const MIN_CLASH_TIME_MS = 1200;
+  const searchUnits = [...decisionUnits].sort((a, b) => a.options.length - b.options.length);
+
+  // Warm-start with two greedy orderings so our upper bound is tight from the start.
+  const greedyOriginal = greedyClashAssignment(decisionUnits, normPreference, null, false);
+  const greedyConstrained = greedyClashAssignment(searchUnits, normPreference, null, false);
+  let best =
+    greedyConstrained.totalClashes < greedyOriginal.totalClashes ||
+    (greedyConstrained.totalClashes === greedyOriginal.totalClashes &&
+      greedyConstrained.totalClashMinutes < greedyOriginal.totalClashMinutes)
+      ? {
+          options: greedyConstrained.chosenOptions,
+          clashCount: greedyConstrained.totalClashes,
+          clashMinutes: greedyConstrained.totalClashMinutes,
+          core: computeCoreStats(greedyConstrained.chosenMeetings)
+        }
+      : {
+          options: greedyOriginal.chosenOptions,
+          clashCount: greedyOriginal.totalClashes,
+          clashMinutes: greedyOriginal.totalClashMinutes,
+          core: computeCoreStats(greedyOriginal.chosenMeetings)
+        };
+
+  const startTime = performance.now();
+  let nodes = 0;
+  let stopped = false;
+  const currentOptions = [];
+  const currentMeetings = [];
+
+  function dfs(unitIndex, curClashes, curMinutes) {
+    if (stopped) return;
+    nodes++;
+    if (nodes > MIN_CLASH_NODE_BUDGET || (nodes % 2000 === 0 && performance.now() - startTime > MIN_CLASH_TIME_MS)) {
+      stopped = true;
+      return;
+    }
+
+    if (unitIndex === searchUnits.length) {
+      const core = computeCoreStats(currentMeetings);
+      const isBetter =
+        curClashes < best.clashCount ||
+        (curClashes === best.clashCount && curMinutes < best.clashMinutes) ||
+        (curClashes === best.clashCount &&
+          curMinutes === best.clashMinutes &&
+          compareCoreStats(core, best.core, normPreference) < 0);
+
+      if (isBetter) {
+        best = {
+          options: currentOptions.slice(),
+          clashCount: curClashes,
+          clashMinutes: curMinutes,
+          core
+        };
+      }
+      return;
+    }
+
+    const unit = searchUnits[unitIndex];
+    const scoredOptions = unit.options.map((opt) => {
+      let addedClashes = 0;
+      let addedMinutes = 0;
+      for (let i = 0; i < opt.meetings.length; i++) {
+        const m1 = opt.meetings[i];
+        for (let j = 0; j < currentMeetings.length; j++) {
+          const m2 = currentMeetings[j];
+          if (doMeetingsOverlap(m1, m2)) {
+            addedClashes++;
+            addedMinutes += getOverlapMinutes(m1, m2);
+          }
+        }
+      }
+      return { opt, addedClashes, addedMinutes };
+    });
+
+    scoredOptions.sort((a, b) => {
+      if (a.addedClashes !== b.addedClashes) return a.addedClashes - b.addedClashes;
+      if (a.addedMinutes !== b.addedMinutes) return a.addedMinutes - b.addedMinutes;
+      return (a.opt._avgStart || 0) - (b.opt._avgStart || 0);
+    });
+
+    for (let i = 0; i < scoredOptions.length; i++) {
+      if (stopped) return;
+      const { opt, addedClashes, addedMinutes } = scoredOptions[i];
+      const nextClashes = curClashes + addedClashes;
+      const nextMinutes = curMinutes + addedMinutes;
+
+      if (nextClashes > best.clashCount) continue;
+      if (nextClashes === best.clashCount && nextMinutes > best.clashMinutes) continue;
+
+      const startLen = currentMeetings.length;
+      for (let k = 0; k < opt.meetings.length; k++) {
+        currentMeetings.push(opt.meetings[k]);
+      }
+      currentOptions.push(opt);
+
+      dfs(unitIndex + 1, nextClashes, nextMinutes);
+
+      currentOptions.pop();
+      currentMeetings.length = startLen;
+    }
+  }
+
+  dfs(0, 0, 0);
+
+  return buildClashReport(best.options, normPreference);
+}
+
+/**
+ * Finds an assignment that still aims for the user's chosen schedule style
+ * (e.g. Early Friday or a Free Day), even if it produces more clashes than the minimum.
+ */
+function findPreferenceOverrideAssignment(decisionUnits, normPreference) {
+  const searchUnits = [...decisionUnits].sort((a, b) => a.options.length - b.options.length);
+
+  if (normPreference === 'free_day') {
+    let bestReport = null;
+    // Try keeping each weekday free (preferring Friday/Monday on ties) and pick the best result.
+    const dayPriority = ['Friday', 'Monday', 'Wednesday', 'Thursday', 'Tuesday'];
+    for (const day of dayPriority) {
+      const candidate = greedyClashAssignment(searchUnits, 'free_day', day, true);
+      const report = buildClashReport(candidate.chosenOptions, 'free_day');
+      if (!bestReport) {
+        bestReport = report;
+        continue;
+      }
+      const better =
+        report.freeDaysCount > bestReport.freeDaysCount ||
+        (report.freeDaysCount === bestReport.freeDaysCount && report.clashCount < bestReport.clashCount) ||
+        (report.freeDaysCount === bestReport.freeDaysCount &&
+          report.clashCount === bestReport.clashCount &&
+          report.totalClashMinutes < bestReport.totalClashMinutes);
+      if (better) bestReport = report;
+    }
+    return bestReport;
+  }
+
+  const g1 = greedyClashAssignment(decisionUnits, normPreference, null, true);
+  const g2 = greedyClashAssignment(searchUnits, normPreference, null, true);
+  const r1 = buildClashReport(g1.chosenOptions, normPreference);
+  const r2 = buildClashReport(g2.chosenOptions, normPreference);
+
+  const cmp = compareCoreStats(computeCoreStats(r1.meetings), computeCoreStats(r2.meetings), normPreference);
+  if (cmp < 0) return r1;
+  if (cmp > 0) return r2;
+  return r1.clashCount <= r2.clashCount ? r1 : r2;
 }
 
 /**
@@ -701,8 +889,9 @@ function findMinimumClashAssignment(decisionUnits, normPreference) {
  * @param {number} maxSolutionsToKeep - Limit on solutions to keep (default 200)
  * @param {number} [timeBudgetMs] - Wall-clock timeout limit in ms (defaults to 12s for free_day, 8s for others)
  */
-export function generateTimetable(records, enrolledModules, preferenceMode = 'morning', semester = 'S2', mixableModules = [], maxSolutionsToKeep = 200, timeBudgetMs = null) {
+export function generateTimetable(records, enrolledModules, preferenceMode = 'morning', semester = 'S2', mixableModules = [], maxSolutionsToKeep = 200, timeBudgetMs = null, options = {}) {
   const normPreference = normalizePreference(preferenceMode);
+  const overridePreference = Boolean(options?.overridePreference);
   const decisionUnits = buildDecisionUnits(records, enrolledModules, semester, mixableModules);
 
   if (decisionUnits.length === 0) {
@@ -1020,12 +1209,23 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
   const isGuaranteedOptimal = !searchLimited;
 
   if (topSolutions.length === 0) {
-    const fallback = findMinimumClashAssignment(decisionUnits, normPreference);
-    const uniqueClashMessages = Array.from(new Set(fallback.clashes.map(c => c.conflictReason)));
+    const leastClash = findMinimumClashAssignment(decisionUnits, normPreference);
+    const chosen = overridePreference
+      ? findPreferenceOverrideAssignment(decisionUnits, normPreference)
+      : leastClash;
+    const uniqueClashMessages = Array.from(new Set(chosen.clashes.map(c => c.conflictReason)));
 
     return {
       success: false,
       hasClashes: true,
+      usedLeastClashFallback: !overridePreference,
+      clashOverride: overridePreference,
+      requestedPreference: normPreference,
+      appliedPreference: normPreference,
+      clashCount: chosen.clashCount,
+      totalClashMinutes: chosen.totalClashMinutes,
+      minClashCount: leastClash.clashCount,
+      minClashMinutes: leastClash.totalClashMinutes,
       preference: normPreference,
       semester,
       enrolledModules,
@@ -1036,15 +1236,17 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
       isGuaranteedOptimal,
       nodesVisited,
       searchTimeMs,
-      selectedGroupsMap: fallback.selectedGroupsMap,
-      bestSolution: fallback,
-      allSolutions: [fallback],
-      clashes: fallback.clashes,
+      selectedGroupsMap: chosen.selectedGroupsMap,
+      bestSolution: chosen,
+      allSolutions: [chosen],
+      clashes: chosen.clashes,
       uniqueClashMessages: uniqueClashMessages.slice(0, 8),
-      summaryPrompt: fallback.summaryPrompt,
-      message: searchLimited
-        ? `Search limit reached (${nodesVisited.toLocaleString()} nodes, ~${searchTimeMs}ms) before finding a conflict-free combination across all ${enrolledModules.length} modules — this combination of mixed modules may just be too large to fully explore. Displaying best allocation with minimal clashes.`
-        : `Explored the full search space (${nodesVisited.toLocaleString()} nodes) with no completely conflict-free combination found across all ${enrolledModules.length} modules (${decisionUnits.length} activities). Displaying best allocation with minimal clashes.`
+      summaryPrompt: chosen.summaryPrompt,
+      message: overridePreference
+        ? `Showing your ${normPreference} preference override (${chosen.clashCount} ${chosen.clashCount === 1 ? 'clash' : 'clashes'}; minimum possible is ${leastClash.clashCount}).`
+        : searchLimited
+          ? `Search limit reached before finding a conflict-free combination across all ${enrolledModules.length} modules. Showing the timetable with the fewest clashes we found (${chosen.clashCount}).`
+          : `No completely conflict-free combination exists across all ${enrolledModules.length} modules (${decisionUnits.length} activities). Automatically selected the timetable with the fewest clashes (${chosen.clashCount}).`
     };
   }
 

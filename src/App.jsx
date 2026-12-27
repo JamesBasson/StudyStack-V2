@@ -101,15 +101,18 @@ function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
+  const [clashNotice, setClashNotice] = useState(null); // { title, message } | null
   const [hydrated, setHydrated] = useState(false); // saved timetable has been loaded (or there was none)
 
   const fileInputRef = useRef(null);
   const menuRef = useRef(null);
   const solverTimerRef = useRef(null);
+  const clashNoticeTimerRef = useRef(null);
   const pendingAuthIntentRef = useRef(null); // null | 'friends' | 'sync'
 
   useEffect(() => () => {
     if (solverTimerRef.current) clearTimeout(solverTimerRef.current);
+    if (clashNoticeTimerRef.current) clearTimeout(clashNoticeTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -247,13 +250,13 @@ function App() {
   }, [records, selectedSemester, enrolledModules, mixableModules, moduleThemesMap]);
 
   // Run solver for a specific module list, semester, preference, and mixable list
-  const runSolverNow = (targetModules, targetSemester, targetPref, targetMixable) => {
+  const runSolverNow = (targetModules, targetSemester, targetPref, targetMixable, solverOptions = {}) => {
     const mods = targetModules && targetModules.length > 0 ? targetModules : availableModulesForSemester;
     const sem = targetSemester || selectedSemester || 'S2';
     const pref = targetPref || schedulePreference || 'morning';
     const mixMods = targetMixable !== undefined ? targetMixable : mixableModules;
 
-    const res = generateTimetable(records, mods, pref, sem, mixMods);
+    const res = generateTimetable(records, mods, pref, sem, mixMods, 200, null, solverOptions);
     setGeneratorResult(res);
     setSchedulePreference(pref);
     setSelectedSemester(sem);
@@ -267,16 +270,59 @@ function App() {
     return res;
   };
 
+  const PREF_LABELS = {
+    morning: 'Morning',
+    afternoon: 'Afternoon',
+    free_day: 'Free day',
+    early_friday: 'Early Friday',
+  };
+
+  const dismissClashNotice = () => {
+    if (clashNoticeTimerRef.current) {
+      clearTimeout(clashNoticeTimerRef.current);
+      clashNoticeTimerRef.current = null;
+    }
+    setClashNotice(null);
+  };
+
   // Shows the spinner, then runs the solver on the next tick so the overlay can paint first.
-  const runSolver = (targetModules, targetSemester, targetPref, targetMixable, label = 'Updating timetable…') => {
+  const runSolver = (
+    targetModules,
+    targetSemester,
+    targetPref,
+    targetMixable,
+    label = 'Updating timetable…',
+    solverOptions = {}
+  ) => {
     if (solverTimerRef.current) clearTimeout(solverTimerRef.current);
+    dismissClashNotice();
     setBusyLabel(label);
     solverTimerRef.current = setTimeout(() => {
       solverTimerRef.current = null;
+      let res = null;
       try {
-        runSolverNow(targetModules, targetSemester, targetPref, targetMixable);
+        res = runSolverNow(targetModules, targetSemester, targetPref, targetMixable, solverOptions);
       } finally {
         setBusyLabel('');
+      }
+      if (res?.hasClashes) {
+        const prefLabel = PREF_LABELS[res.requestedPreference] || 'your preferred style';
+        const clashWord = res.clashCount === 1 ? 'clash' : 'clashes';
+        setClashNotice(
+          res.clashOverride
+            ? {
+                title: `Clash found — trying ${prefLabel} anyway`,
+                message: `Don't worry, this happens to many students. We're showing your ${prefLabel} override (${res.clashCount} ${clashWord}; minimum possible is ${res.minClashCount}). You can switch back to the fewest clashes anytime.`,
+              }
+            : {
+                title: "Clash found — don't worry!",
+                message: `This happens to many students. Every combination has a clash, so we automatically built the timetable with the fewest possible clashes (${res.clashCount} ${clashWord}). You can still override this to aim for Early Friday or another style if you prefer.`,
+              }
+        );
+        clashNoticeTimerRef.current = setTimeout(() => {
+          clashNoticeTimerRef.current = null;
+          setClashNotice(null);
+        }, 3800);
       }
     }, 40);
   };
@@ -287,13 +333,46 @@ function App() {
     const pref = setupPreference || 'morning';
     const mods = setupEnrolledModules.length > 0 ? setupEnrolledModules : availableModulesForSemester;
     const mixMods = setupMixableModules.filter(m => mods.includes(m));
-    runSolver(mods, sem, pref, mixMods, 'Generating your timetable…');
+    runSolver(mods, sem, pref, mixMods, 'Generating your timetable…', { overridePreference: false });
   };
 
-  // Switch between schedule preferences (Morning / Afternoon / Free Day / Early Fri)
+  // Switch between schedule preferences (Morning / Afternoon / Free Day / Early Fri).
+  // When every option has clashes, clicking a preference overrides the least-clash default.
   const handleTogglePreference = (newPref) => {
     if (!selectedSemester || !records.length) return;
-    runSolver(enrolledModules, selectedSemester, newPref, mixableModules);
+    const shouldOverride = Boolean(generatorResult?.hasClashes);
+    runSolver(
+      enrolledModules,
+      selectedSemester,
+      newPref,
+      mixableModules,
+      shouldOverride ? `Trying ${PREF_LABELS[newPref] || newPref} anyway…` : 'Updating timetable…',
+      { overridePreference: shouldOverride }
+    );
+  };
+
+  const handleOverridePreference = (newPref) => {
+    if (!selectedSemester || !records.length) return;
+    runSolver(
+      enrolledModules,
+      selectedSemester,
+      newPref,
+      mixableModules,
+      `Trying ${PREF_LABELS[newPref] || newPref} anyway…`,
+      { overridePreference: true }
+    );
+  };
+
+  const handleUseLeastClashes = () => {
+    if (!selectedSemester || !records.length) return;
+    runSolver(
+      enrolledModules,
+      selectedSemester,
+      schedulePreference,
+      mixableModules,
+      'Finding fewest possible clashes…',
+      { overridePreference: false }
+    );
   };
 
   const handleSwitchSemester = (newSem) => {
@@ -556,6 +635,7 @@ function App() {
     setUploadError('');
     setUploadState('idle');
     setBusyLabel('');
+    dismissClashNotice();
     setMenuOpen(false);
     setGuideOpen(false);
     setActiveTab('list');
@@ -1316,10 +1396,11 @@ function App() {
         /* Workstation Layout */
         .workspace-grid {
           display: grid;
-          grid-template-columns: 320px 1fr;
+          grid-template-columns: 320px minmax(0, 1fr);
           flex: 1;
-          min-height: calc(100vh - 58px);
-          min-height: calc(100dvh - 58px);
+          min-height: calc(100vh - 60px);
+          min-height: calc(100dvh - 60px);
+          align-items: start;
         }
 
         .sidebar-rail {
@@ -1327,14 +1408,61 @@ function App() {
           border-right: 1px solid var(--border-color);
           display: flex;
           flex-direction: column;
+          position: sticky;
+          top: 60px;
+          align-self: start;
+          height: calc(100vh - 60px);
+          height: calc(100dvh - 60px);
+          max-height: calc(100vh - 60px);
+          max-height: calc(100dvh - 60px);
           overflow-y: auto;
-          max-height: calc(100vh - 58px);
-          max-height: calc(100dvh - 58px);
+          overscroll-behavior: contain;
+          scrollbar-width: thin;
+          scrollbar-color: #cbd5e1 transparent;
+        }
+
+        .sidebar-rail::-webkit-scrollbar {
+          width: 6px;
+        }
+
+        .sidebar-rail::-webkit-scrollbar-track {
+          background: transparent;
+        }
+
+        .sidebar-rail::-webkit-scrollbar-thumb {
+          background: #cbd5e1;
+          border-radius: 999px;
+        }
+
+        .sidebar-rail::-webkit-scrollbar-thumb:hover {
+          background: #94a3b8;
         }
 
         .sidebar-section {
           padding: 14px 16px;
           border-bottom: 1px solid var(--border-color);
+          flex-shrink: 0;
+        }
+
+        .sidebar-section-modules {
+          border-bottom: none;
+          padding-bottom: 32px;
+        }
+
+        .sidebar-file-compact {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 10px 12px;
+          background: var(--bg-canvas);
+          border: 1px solid var(--border-color);
+          border-radius: 10px;
+        }
+
+        .sidebar-file-info {
+          min-width: 0;
+          flex: 1;
         }
 
         .sidebar-heading {
@@ -1429,8 +1557,8 @@ function App() {
         }
 
         .schedule-status-banner.has-clash-banner {
-          background: var(--danger-bg);
-          border-color: var(--danger-border);
+          background: #fffbeb;
+          border-color: #fde68a;
         }
 
         .schedule-status-title {
@@ -1443,7 +1571,7 @@ function App() {
         }
 
         .schedule-status-title.has-clash-title {
-          color: var(--danger);
+          color: #92400e;
         }
 
         .schedule-status-meta {
@@ -1514,8 +1642,8 @@ function App() {
           font-family: var(--font-mono);
           font-size: 11px;
           font-weight: 500;
-          padding: 2px 6px;
-          border-radius: 3px;
+          padding: 3px 7px;
+          border-radius: 6px;
           border: 1px solid var(--border-color);
           background: var(--bg-subtle);
           color: var(--text-muted);
@@ -1541,36 +1669,50 @@ function App() {
         .activity-selectors-grid {
           display: flex;
           flex-direction: column;
-          gap: 6px;
-          margin-top: 6px;
+          gap: 7px;
+          margin-top: 8px;
           border-top: 1px solid var(--border-subtle);
-          padding-top: 6px;
+          padding-top: 8px;
         }
 
         .activity-row {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 8px;
+          gap: 10px;
           font-size: 12px;
         }
 
         .activity-label {
           font-family: var(--font-mono);
-          font-size: 11px;
+          font-size: 11.5px;
           font-weight: 600;
-          color: var(--text-muted);
+          color: var(--text-secondary);
         }
 
         .group-select {
           font-family: var(--font-mono);
           font-size: 12px;
-          padding: 3px 6px;
-          border-radius: 3px;
+          font-weight: 500;
+          min-width: 84px;
+          padding: 5px 10px;
+          border-radius: 7px;
           border: 1px solid var(--border-color);
-          background: var(--bg-subtle);
+          background: var(--bg-surface);
           color: var(--text-primary);
           cursor: pointer;
+          transition: border-color 0.12s ease, background 0.12s ease;
+        }
+
+        .group-select:hover {
+          border-color: var(--border-strong);
+          background: var(--bg-subtle);
+        }
+
+        .group-select:focus {
+          outline: none;
+          border-color: var(--action-primary);
+          box-shadow: 0 0 0 2px rgba(29, 92, 209, 0.14);
         }
 
         /* Setup Workflow Screen (Module Selection + Mixing + Preference) */
@@ -1756,24 +1898,78 @@ function App() {
 
         .clash-warning-box {
           margin: 14px 20px 0;
-          padding: 12px 16px;
-          background: #fef2f2;
-          border: 1px solid #fecaca;
-          border-radius: 6px;
+          padding: 14px 18px;
+          background: #fffbeb;
+          border: 1px solid #fde68a;
+          border-radius: 10px;
           font-size: 13px;
-          color: #991b1b;
+          color: #78350f;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
         }
 
         .clash-warning-box strong {
           display: block;
-          margin-bottom: 4px;
+          margin-bottom: 2px;
+        }
+
+        .clash-override-row {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 7px;
+          margin-top: 2px;
+        }
+
+        .clash-override-label {
+          font-size: 12.5px;
+          font-weight: 600;
+          color: #92400e;
+          margin-right: 2px;
+        }
+
+        .clash-override-btn {
+          padding: 5px 10px;
+          border-radius: 7px;
+          border: 1px solid #fcd34d;
+          background: #ffffff;
+          color: #78350f;
+          font-family: var(--font-sans);
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.12s ease, border-color 0.12s ease;
+        }
+
+        .clash-override-btn:hover {
+          background: #fef3c7;
+          border-color: #f59e0b;
+        }
+
+        .clash-override-btn.active {
+          background: #0d3460;
+          border-color: #0d3460;
+          color: #ffffff;
+        }
+
+        .clash-override-btn.primary {
+          background: #b45309;
+          border-color: #b45309;
+          color: #ffffff;
+        }
+
+        .clash-override-btn.primary:hover {
+          background: #92400e;
+          border-color: #92400e;
         }
 
         .clash-item-bullet {
           font-family: var(--font-mono);
           font-size: 12px;
           margin-left: 18px;
-          margin-top: 3px;
+          margin-top: 2px;
+          color: #92400e;
         }
 
         /* Timetable Schedule Grid */
@@ -2051,10 +2247,14 @@ function App() {
             min-height: 0;
           }
           .sidebar-rail {
-            border-right: none;
-            border-bottom: 1px solid var(--border-color);
+            position: static;
+            top: auto;
+            height: auto;
             max-height: none;
             overflow-y: visible;
+            overscroll-behavior: auto;
+            border-right: none;
+            border-bottom: 1px solid var(--border-color);
             padding-bottom: env(safe-area-inset-bottom, 0px);
           }
           .main-canvas {
@@ -2466,49 +2666,63 @@ function App() {
             <div className="sidebar-section">
               <div className="sidebar-heading">
                 <span>Source document</span>
+                {selectedFileName && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setUploadError('');
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    Replace PDF
+                  </button>
+                )}
               </div>
 
-              <div
-                className="dropzone"
-                role="button"
-                tabIndex={0}
-                aria-label="Upload UP module PDF — click or drop file here"
-                onDrop={onDrop}
-                onDragOver={onDragOver}
-                onClick={() => {
-                  setUploadError('');
-                  fileInputRef.current?.click();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setUploadError('');
-                    fileInputRef.current?.click();
-                  }
-                }}
-              >
-                <Icons.Upload />
-                <div className="dropzone-label">
-                  {uploadState === 'processing'
-                    ? 'Extracting schedule entries…'
-                    : uploadState === 'done'
-                      ? 'Replace PDF file'
-                      : 'Upload UP module PDF'}
-                </div>
-                <div className="dropzone-hint">UP_MOD_XLS*.pdf</div>
-              </div>
-              <button type="button" className="guide-link" onClick={() => setGuideOpen(true)}>
-                Where do I get this file?
-              </button>
-
-              {selectedFileName && (
-                <div className="file-status-card">
-                  <div className="file-status-name">{selectedFileName}</div>
-                  <div className="file-status-count">
-                    <Icons.FileText />
-                    <span>{records.length} schedule entries</span>
+              {selectedFileName ? (
+                <div className="sidebar-file-compact">
+                  <div className="sidebar-file-info">
+                    <div className="file-status-name">{selectedFileName}</div>
+                    <div className="file-status-count">
+                      <Icons.FileText />
+                      <span>{records.length} schedule entries</span>
+                    </div>
                   </div>
                 </div>
+              ) : (
+                <>
+                  <div
+                    className="dropzone"
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Upload UP module PDF — click or drop file here"
+                    onDrop={onDrop}
+                    onDragOver={onDragOver}
+                    onClick={() => {
+                      setUploadError('');
+                      fileInputRef.current?.click();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setUploadError('');
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                  >
+                    <Icons.Upload />
+                    <div className="dropzone-label">
+                      {uploadState === 'processing'
+                        ? 'Extracting schedule entries…'
+                        : 'Upload UP module PDF'}
+                    </div>
+                    <div className="dropzone-hint">UP_MOD_XLS*.pdf</div>
+                  </div>
+                  <button type="button" className="guide-link" onClick={() => setGuideOpen(true)}>
+                    Where do I get this file?
+                  </button>
+                </>
               )}
 
               {uploadError && (
@@ -2583,7 +2797,11 @@ function App() {
                     </div>
                     <div className="schedule-status-meta">
                       {totalClashes > 0 ? (
-                        <span>Showing best allocation with minimal clashes ({events.length} sessions)</span>
+                        <span>
+                          {generatorResult?.clashOverride
+                            ? `Showing your ${PREF_LABELS[generatorResult.requestedPreference] || schedulePreference} override (${events.length} sessions)`
+                            : `Fewest clashes possible (${events.length} sessions) — override anytime`}
+                        </span>
                       ) : !curSolution ? (
                         <strong>{events.length} session{events.length === 1 ? '' : 's'} scheduled · {selectedSemester === 'S1' ? 'Semester 1' : 'Semester 2'}</strong>
                       ) : schedulePreference === 'free_day' ? (
@@ -2626,7 +2844,7 @@ function App() {
                   )}
                 </div>
 
-                <div className="sidebar-section" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                <div className="sidebar-section sidebar-section-modules">
                   <div className="sidebar-heading">
                     <span>Enrolled modules ({enrolledModules.length})</span>
                     <button
@@ -2735,16 +2953,60 @@ function App() {
               </div>
             )}
 
-            {records.length > 0 && selectedSemester && generatorResult?.hasClashes && generatorResult.uniqueClashMessages?.length > 0 && (
-              <div className="clash-warning-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: 'var(--danger)' }}>
+            {records.length > 0 && selectedSemester && generatorResult?.hasClashes && (
+              <div className="clash-warning-box" role="status">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, color: '#92400e', fontSize: 13.5 }}>
                   <Icons.AlertCircle />
-                  <span>Schedule Conflict Detected:</span>
+                  <span>
+                    {generatorResult.clashOverride
+                      ? `Override active: ${PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference}`
+                      : "Clashes found — don't worry, this happens to many students"}
+                  </span>
                 </div>
-                <span>No conflict-free group combination exists with all {enrolledModules.length} modules selected. Conflicting sessions:</span>
-                {generatorResult.uniqueClashMessages.map((msg, i) => (
-                  <div key={i} className="clash-item-bullet">• {msg}</div>
-                ))}
+                <span style={{ lineHeight: 1.45 }}>
+                  {generatorResult.clashOverride
+                    ? generatorResult.clashCount > generatorResult.minClashCount
+                      ? `Showing your ${PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} preference even though it has ${generatorResult.clashCount} ${generatorResult.clashCount === 1 ? 'clash' : 'clashes'} (the minimum possible is ${generatorResult.minClashCount}).`
+                      : `Showing your ${PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} preference — it also matches the fewest possible clashes (${generatorResult.clashCount}).`
+                    : `Every possible timetable across your ${enrolledModules.length} modules has at least ${generatorResult.clashCount} ${generatorResult.clashCount === 1 ? 'clash' : 'clashes'}${generatorResult.totalClashMinutes ? ` (${generatorResult.totalClashMinutes} min overlap)` : ''}, so we automatically generated the least-clashful option for you.`}
+                </span>
+                <div className="clash-override-row">
+                  <span className="clash-override-label">
+                    {generatorResult.clashOverride ? 'Try another style:' : 'Override & aim for:'}
+                  </span>
+                  {generatorResult.clashOverride && (
+                    <button
+                      type="button"
+                      className="clash-override-btn primary"
+                      onClick={handleUseLeastClashes}
+                    >
+                      Back to fewest clashes
+                    </button>
+                  )}
+                  {['morning', 'afternoon', 'free_day', 'early_friday'].map((prefKey) => {
+                    const isActiveOverride = generatorResult.clashOverride && generatorResult.requestedPreference === prefKey;
+                    return (
+                      <button
+                        key={prefKey}
+                        type="button"
+                        className={`clash-override-btn ${isActiveOverride ? 'active' : ''}`}
+                        onClick={() => handleOverridePreference(prefKey)}
+                      >
+                        {isActiveOverride ? `${PREF_LABELS[prefKey]} (active)` : `Try ${PREF_LABELS[prefKey]}`}
+                      </button>
+                    );
+                  })}
+                </div>
+                {generatorResult.uniqueClashMessages?.length > 0 && (
+                  <div style={{ marginTop: 2 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginBottom: 2 }}>
+                      Overlapping sessions:
+                    </div>
+                    {generatorResult.uniqueClashMessages.map((msg, i) => (
+                      <div key={i} className="clash-item-bullet">• {msg}</div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -3112,7 +3374,11 @@ function App() {
       <EventInspector event={selectedEvent} onClose={() => setSelectedEvent(null)} />
       <FriendsModal share={share} />
       <PortalGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
-      <GeneratingOverlay show={Boolean(busyLabel)} label={busyLabel} />
+      <GeneratingOverlay
+        show={Boolean(busyLabel)}
+        label={busyLabel}
+        notice={clashNotice ? { ...clashNotice, onDismiss: dismissClashNotice } : null}
+      />
     </div>
   );
 }

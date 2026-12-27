@@ -11,7 +11,13 @@ import { BooksPage } from './pages/BooksPage.jsx';
 import { LegalPage } from './pages/LegalPage.jsx';
 import { GuidePage } from './pages/GuidePage.jsx';
 import { clearAuthLanding, getAuthLanding, getSession, onSessionChange, signOut } from './lib/auth.js';
-import { loadTimetable, saveTimetable } from './lib/timetableStore.js';
+import {
+  clearLocalTimetable,
+  loadLocalTimetable,
+  loadTimetable,
+  saveLocalTimetable,
+  saveTimetable,
+} from './lib/timetableStore.js';
 import { DAYS, PERIODS, MODULE_THEMES, recordsToEvents } from './lib/timetableEvents.js';
 import { useHashRoute } from './lib/useHashRoute.js';
 import { useSeo } from './lib/useSeo.js';
@@ -102,6 +108,7 @@ function App() {
   const fileInputRef = useRef(null);
   const menuRef = useRef(null);
   const solverTimerRef = useRef(null);
+  const pendingAuthIntentRef = useRef(null); // null | 'friends' | 'sync'
 
   useEffect(() => () => {
     if (solverTimerRef.current) clearTimeout(solverTimerRef.current);
@@ -395,29 +402,88 @@ function App() {
     ready: records.length > 0 && Boolean(selectedSemester),
   });
 
-  // Restore the signed-in student's saved timetable.
-  useEffect(() => {
+  const applySavedTimetable = (saved) => {
+    const s = saved.settings || {};
+    setParsedData(saved.parsedData);
+    setSelectedFileName(s.fileName || saved.parsedData.originalName || '');
+    setUploadState('done');
+    initSetup(saved.parsedData.records);
+    if (s.semester) {
+      setSelectedSemester(s.semester);
+      setEnrolledModules(s.enrolledModules || []);
+      setMixableModules(s.mixableModules || []);
+      setSelectedGroups(s.selectedGroups || {});
+      setSchedulePreference(s.preference || 'morning');
+      setSetupPreference(s.preference || 'morning');
+    }
+  };
+
+  const currentTimetableSettings = () => ({
+    fileName: selectedFileName,
+    semester: selectedSemester,
+    preference: schedulePreference,
+    enrolledModules,
+    mixableModules,
+    selectedGroups,
+  });
+
+  const goToAuth = (intent) => {
+    if (parsedData?.records?.length) {
+      saveLocalTimetable({
+        parsedData,
+        settings: currentTimetableSettings(),
+      });
+    }
+    pendingAuthIntentRef.current = intent || null;
+    setMenuOpen(false);
+    navigateTo('auth');
+  };
+
+  const openFriendsOrAuth = () => {
+    setMenuOpen(false);
     if (!session?.email) {
-      setHydrated(false);
+      goToAuth('friends');
+      return;
+    }
+    share.openModal();
+  };
+
+  // Restore saved timetable: local device copy for guests, cloud row for signed-in students.
+  // When a guest signs in and their account has no cloud timetable yet, migrate their local copy up.
+  useEffect(() => {
+    if (!authReady) return undefined;
+    let live = true;
+    setHydrated(false);
+
+    if (!session?.email) {
+      const local = loadLocalTimetable();
+      if (local?.parsedData?.records?.length) {
+        applySavedTimetable(local);
+      }
+      setHydrated(true);
       return undefined;
     }
-    let live = true;
+
     (async () => {
       try {
         const saved = await loadTimetable();
-        if (!live || !saved?.parsedData?.records?.length) return;
-        const s = saved.settings || {};
-        setParsedData(saved.parsedData);
-        setSelectedFileName(s.fileName || saved.parsedData.originalName || '');
-        setUploadState('done');
-        initSetup(saved.parsedData.records);
-        if (s.semester) {
-          setSelectedSemester(s.semester);
-          setEnrolledModules(s.enrolledModules || []);
-          setMixableModules(s.mixableModules || []);
-          setSelectedGroups(s.selectedGroups || {});
-          setSchedulePreference(s.preference || 'morning');
-          setSetupPreference(s.preference || 'morning');
+        if (!live) return;
+        if (saved?.parsedData?.records?.length) {
+          applySavedTimetable(saved);
+        } else {
+          const local = loadLocalTimetable();
+          if (local?.parsedData?.records?.length) {
+            applySavedTimetable(local);
+            try {
+              await saveTimetable({
+                parsedData: local.parsedData,
+                settings: local.settings,
+              });
+              clearLocalTimetable();
+            } catch (migrateErr) {
+              console.error('Could not migrate local timetable:', migrateErr);
+            }
+          }
         }
       } catch (e) {
         console.error('Could not load saved timetable:', e);
@@ -425,35 +491,57 @@ function App() {
         if (live) setHydrated(true);
       }
     })();
+
     return () => {
       live = false;
     };
-  }, [session?.email]);
+  }, [authReady, session?.email]);
 
-  // Save changes back (debounced). Waits for the restore above so it never overwrites it with nothing.
+  // If the user opened sign-in specifically to use Friends, open the Friends modal once signed in.
   useEffect(() => {
-    if (!hydrated || !session?.email || !parsedData?.records?.length) return undefined;
+    if (!session?.email || !hydrated || currentView !== 'generator') return;
+    if (pendingAuthIntentRef.current === 'friends') {
+      pendingAuthIntentRef.current = null;
+      share.openModal();
+    } else if (pendingAuthIntentRef.current === 'sync') {
+      pendingAuthIntentRef.current = null;
+    }
+  }, [session?.email, hydrated, currentView, share]);
+
+  // Save changes back (debounced). Waits for restore so it never overwrites existing data with nothing.
+  useEffect(() => {
+    if (!authReady || !hydrated || !parsedData?.records?.length) return undefined;
+    const settings = {
+      fileName: selectedFileName,
+      semester: selectedSemester,
+      preference: schedulePreference,
+      enrolledModules,
+      mixableModules,
+      selectedGroups,
+    };
+
+    if (!session?.email) {
+      const t = setTimeout(() => {
+        saveLocalTimetable({ parsedData, settings });
+      }, 400);
+      return () => clearTimeout(t);
+    }
+
     const t = setTimeout(() => {
-      saveTimetable({
-        parsedData,
-        settings: {
-          fileName: selectedFileName,
-          semester: selectedSemester,
-          preference: schedulePreference,
-          enrolledModules,
-          mixableModules,
-          selectedGroups,
-        },
-      }).catch((e) => console.error('Could not save timetable:', e));
+      saveTimetable({ parsedData, settings }).catch((e) =>
+        console.error('Could not save timetable:', e)
+      );
     }, 1200);
     return () => clearTimeout(t);
-  }, [hydrated, session?.email, parsedData, selectedFileName, selectedSemester, schedulePreference, enrolledModules, mixableModules, selectedGroups]);
+  }, [authReady, hydrated, session?.email, parsedData, selectedFileName, selectedSemester, schedulePreference, enrolledModules, mixableModules, selectedGroups]);
 
   const handleSignOut = async () => {
     if (solverTimerRef.current) {
       clearTimeout(solverTimerRef.current);
       solverTimerRef.current = null;
     }
+    pendingAuthIntentRef.current = null;
+    clearLocalTimetable();
     await signOut();
     setParsedData(null);
     setSelectedSemester(null);
@@ -675,15 +763,19 @@ function App() {
   // Wait for the stored session to load so a signed-in person never sees a flash of the sign-in form.
   if (!authReady && currentView !== 'landing') return null;
 
-  // The generator needs an account; anyone who isn't signed in is sent to sign in first.
-  if (!session && (currentView === 'auth' || currentView === 'generator')) {
+  // Sign-in is optional: only show AuthPage when the user chooses to sign in (sync or Friends).
+  if (!session && currentView === 'auth') {
     return (
       <AuthPage
         onAuthenticated={(s) => {
           setSession(s);
           navigateTo('generator');
         }}
-        onBack={() => navigateTo('landing')}
+        onBack={() => {
+          const backTo = pendingAuthIntentRef.current ? 'generator' : 'landing';
+          pendingAuthIntentRef.current = null;
+          navigateTo(backTo);
+        }}
         onNavigate={navigateTo}
       />
     );
@@ -692,7 +784,7 @@ function App() {
   if (currentView === 'landing') {
     return (
       <LandingPage
-        onLaunchGenerator={() => navigateTo(session ? 'generator' : 'auth')}
+        onLaunchGenerator={() => navigateTo('generator')}
         onNavigate={navigateTo}
       />
     );
@@ -2378,7 +2470,7 @@ function App() {
                   aria-hidden="true"
                 />
                 <div className="user-menu-panel" role="menu" aria-label="Account and timetable options">
-                  {session && (
+                  {session ? (
                     <div className="menu-section">
                       <span className="menu-account-email">{session.email}</span>
                       {records.length > 0 && selectedSemester && (
@@ -2386,6 +2478,13 @@ function App() {
                           {selectedSemester === 'S1' ? 'Semester 1' : 'Semester 2'} · {events.length} session{events.length === 1 ? '' : 's'}
                         </span>
                       )}
+                    </div>
+                  ) : (
+                    <div className="menu-section">
+                      <span className="menu-label">Saved on this device</span>
+                      <span className="menu-account-sub">
+                        Sign in with your UP email to sync across devices or use Friends.
+                      </span>
                     </div>
                   )}
 
@@ -2427,7 +2526,7 @@ function App() {
                       type="button"
                       role="menuitem"
                       className="menu-item-btn menu-item-primary"
-                      onClick={() => { setMenuOpen(false); share.openModal(); }}
+                      onClick={openFriendsOrAuth}
                     >
                       <span className="menu-item-left">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -2439,7 +2538,7 @@ function App() {
                         <span>Friends</span>
                       </span>
                       <span className="menu-item-meta">
-                        {share.friends.length > 0 ? share.friends.length : 'Free time'}
+                        {!session ? 'Sign in' : share.friends.length > 0 ? share.friends.length : 'Free time'}
                       </span>
                     </button>
 
@@ -2548,10 +2647,10 @@ function App() {
                         type="button"
                         role="menuitem"
                         className="menu-item-btn menu-item-primary"
-                        onClick={() => { setMenuOpen(false); navigateTo('auth'); }}
+                        onClick={() => goToAuth('sync')}
                       >
                         <span className="menu-item-left">
-                          <span>Sign in</span>
+                          <span>Sign in to sync</span>
                         </span>
                       </button>
                     )}

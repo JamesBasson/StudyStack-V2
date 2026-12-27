@@ -3,6 +3,55 @@
 import { supabase } from './supabaseClient.js';
 
 const TABLE = 'saved_timetables';
+const LOCAL_KEY = 'studystack_local_timetable_v1';
+
+// Drop redundant csvContent from storage — CSV is rebuilt on demand when downloading.
+function compactParsedData(parsedData) {
+  if (!parsedData) return null;
+  return {
+    originalName: parsedData.originalName || 'timetable.pdf',
+    records: parsedData.records || [],
+    recordsCount: parsedData.recordsCount ?? (parsedData.records?.length || 0),
+  };
+}
+
+export function loadLocalTimetable() {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.parsedData?.records?.length) return null;
+    return {
+      parsedData: parsed.parsedData,
+      settings: parsed.settings || {},
+      updatedAt: parsed.updatedAt || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalTimetable({ parsedData, settings }) {
+  try {
+    if (!parsedData?.records?.length) return;
+    const payload = {
+      parsedData: compactParsedData(parsedData),
+      settings: settings || {},
+      updatedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(LOCAL_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private-mode access errors cleanly.
+  }
+}
+
+export function clearLocalTimetable() {
+  try {
+    window.localStorage.removeItem(LOCAL_KEY);
+  } catch {
+    // Ignore storage access errors cleanly.
+  }
+}
 
 async function currentUserId() {
   const { data } = await supabase.auth.getSession();
@@ -30,19 +79,10 @@ export async function saveTimetable({ parsedData, settings }) {
   const uid = await currentUserId();
   if (!uid) throw new Error('Not signed in');
 
-  // Drop redundant csvContent from DB storage — CSV is rebuilt on demand when downloading.
-  const compactParsedData = parsedData
-    ? {
-        originalName: parsedData.originalName || 'timetable.pdf',
-        records: parsedData.records || [],
-        recordsCount: parsedData.recordsCount ?? (parsedData.records?.length || 0),
-      }
-    : null;
-
   const { error } = await supabase.from(TABLE).upsert(
     {
       user_id: uid,
-      parsed_data: compactParsedData,
+      parsed_data: compactParsedData(parsedData),
       settings,
       updated_at: new Date().toISOString(),
     },

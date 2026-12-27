@@ -209,11 +209,11 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
   const faqs = [
     {
       q: "Do I need to sign up or log in to use StudyStack?",
-      a: "Yes, with a quick one-time sign up using your UP student email: the letter u, your 8-digit student number, then @tuks.co.za (for example u12345678@tuks.co.za). Other email addresses can't be used. Once you're in, upload your UP module timetable PDF and produce conflict-free schedules in seconds."
+      a: "No account is needed to build your timetable — upload your UP module timetable PDF and your schedule saves straight to your device. Signing in with your UP student email (for example u12345678@tuks.co.za) is optional and only needed if you want to sync across devices, share free time with Friends, or buy and sell textbooks."
     },
     {
       q: "Is my personal student schedule data private?",
-      a: "Your raw PDF is parsed right inside your browser using client-side JavaScript — the PDF file itself is never uploaded. When you're signed in, your parsed timetable data, module choices, selected groups, and preferences are saved privately to your account in Supabase so your schedule stays synced across sessions. If you turn on Friends sharing, your display name, semester, and class time slots are shared with friends who have your link. If you use the textbook marketplace, your listings and approved contact details are stored too. See our Privacy Policy for the details."
+      a: "Your raw PDF is parsed right inside your browser using client-side JavaScript — the PDF file itself is never uploaded. Without an account, your timetable stays only on your device. If you choose to sign in, your parsed timetable data, module choices, selected groups, and preferences are saved privately to your account in Supabase so your schedule syncs across devices (and any schedule saved on your device is migrated automatically). If you turn on Friends sharing, your display name, semester, and class time slots are shared with friends who have your link. If you use the textbook marketplace, your listings and approved contact details are stored too. See our Privacy Policy for the details."
     },
     {
       q: "How does the textbook marketplace work?",
@@ -1510,7 +1510,7 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
               </div>
 
               <div className="hero-trust-row">
-                <span>UP student email sign-in</span>
+                <span>No sign-up needed to start</span>
                 <span className="hero-trust-sep" aria-hidden="true">·</span>
                 <span>Raw PDF parsed locally</span>
                 <span className="hero-trust-sep" aria-hidden="true">·</span>

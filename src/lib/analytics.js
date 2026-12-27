@@ -76,10 +76,21 @@ function safeMeta(meta) {
   return allowed;
 }
 
+const ALLOWED_EVENTS = new Set([
+  'page_view',
+  'pdf_parsed',
+  'pdf_parse_failed',
+  'timetable_generated',
+  'pdf_exported',
+  'friends_opened',
+  'feedback_submitted',
+  'auth_signed_in',
+]);
+
 export function trackEvent(eventName, meta = {}, options = {}) {
   if (typeof window === 'undefined') return;
   const cleanName = String(eventName || '').trim().toLowerCase().slice(0, 48);
-  if (!cleanName || !/^[a-z0-9_]+$/.test(cleanName)) return;
+  if (!ALLOWED_EVENTS.has(cleanName)) return;
 
   const pagePath = sanitizePath(options.path);
   // Skip tracking admin owner browsing so analytics reflect real students.

@@ -53,7 +53,31 @@ export function validateFeedback({ kind, area, title, description, contactEmail 
   };
 }
 
+const COOLDOWN_KEY = 'studystack_feedback_last_sent_v1';
+const COOLDOWN_MS = 30000;
+
 export async function submitFeedback(input) {
+  // Honeypot field: real users never see or fill this; bots blindly fill every input.
+  if (input?.website && String(input.website).trim() !== '') {
+    return {
+      kind: 'feature',
+      area: 'general',
+      title: String(input.title || 'Feedback').trim().slice(0, 140),
+      description: '',
+      contactEmail: null,
+    };
+  }
+
+  try {
+    const lastSent = Number(window.localStorage.getItem(COOLDOWN_KEY) || 0);
+    if (lastSent > 0 && Date.now() - lastSent < COOLDOWN_MS) {
+      const waitSec = Math.ceil((COOLDOWN_MS - (Date.now() - lastSent)) / 1000);
+      throw new Error(`Please wait ${waitSec}s before sending another report.`);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Please wait ')) throw err;
+  }
+
   const { data: validated, error: validationError } = validateFeedback(input);
   if (validationError) {
     throw new Error(validationError);
@@ -93,6 +117,12 @@ export async function submitFeedback(input) {
       throw new Error('Could not connect to send feedback right now. Please try again later.');
     }
     throw new Error('Could not send your report right now. Please try again in a moment.');
+  }
+
+  try {
+    window.localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage quota / private-mode errors.
   }
 
   trackEvent('feedback_submitted', { kind: validated.kind, area: validated.area });

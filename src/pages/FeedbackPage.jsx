@@ -15,6 +15,7 @@ export function FeedbackPage({ session, onNavigate }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [contactEmail, setContactEmail] = useState(session?.email || '');
+  const [website, setWebsite] = useState(''); // Honeypot trap for bots
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(null);
@@ -39,6 +40,7 @@ export function FeedbackPage({ session, onNavigate }) {
         title,
         description,
         contactEmail,
+        website,
       });
       setSubmitted(saved);
       setTitle('');
@@ -469,6 +471,22 @@ export function FeedbackPage({ session, onNavigate }) {
             </div>
           ) : (
             <form className="fb-form" onSubmit={handleSubmit} noValidate>
+              {/* Offscreen honeypot field: hidden from humans and screen readers, catches simple bots */}
+              <div
+                aria-hidden="true"
+                style={{ position: 'absolute', left: '-10000px', top: 'auto', width: 1, height: 1, overflow: 'hidden' }}
+              >
+                <label htmlFor="fb-website">Leave this field empty</label>
+                <input
+                  id="fb-website"
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                />
+              </div>
               <div className="fb-field">
                 <span className="fb-label">What are you sending?</span>
                 <div className="fb-kind-toggle" role="radiogroup" aria-label="Report type">

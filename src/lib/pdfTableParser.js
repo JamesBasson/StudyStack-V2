@@ -97,12 +97,12 @@ export function parseRows(rows) {
   let ctx = null;
 
   for (const row of rows) {
-    const cellsByCol = {};
+    const cellsByCol = Object.create(null);
     for (const item of row) {
       const col = classifyColumn(item.x);
       if (col) {
         if (!cellsByCol[col]) cellsByCol[col] = [];
-        cellsByCol[col].push(item.str);
+        cellsByCol[col].push(String(item.str || '').slice(0, 160));
       }
     }
 

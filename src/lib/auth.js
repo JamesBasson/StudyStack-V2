@@ -184,14 +184,17 @@ export function clearAuthLanding() {
 }
 
 /** Sends the confirmation email again. Supabase allows one per address every 60 seconds by default. */
-export async function resendConfirmation(email) {
+export async function resendConfirmation(email, captchaToken = '') {
   const normalized = normalizeEmail(email);
   assertStudentEmail(normalized);
+
+  const options = { emailRedirectTo: confirmRedirectUrl() };
+  if (captchaToken) options.captchaToken = captchaToken;
 
   const { error } = await supabase.auth.resend({
     type: 'signup',
     email: normalized,
-    options: { emailRedirectTo: confirmRedirectUrl() },
+    options,
   });
   if (error) throw toAuthError(error);
 }
@@ -203,7 +206,7 @@ export async function resendConfirmation(email) {
  *   needsConfirmation true  -> a confirmation email was sent; there is no session yet.
  *   needsConfirmation false -> "Confirm email" is off in Supabase; session is ready to use.
  */
-export async function signUp(email, password) {
+export async function signUp(email, password, captchaToken = '') {
   const normalized = normalizeEmail(email);
   assertStudentEmail(normalized);
 
@@ -211,10 +214,13 @@ export async function signUp(email, password) {
     throw new AuthError('weak_password', `Use at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
 
+  const options = { emailRedirectTo: confirmRedirectUrl() };
+  if (captchaToken) options.captchaToken = captchaToken;
+
   const { data, error } = await supabase.auth.signUp({
     email: normalized,
     password,
-    options: { emailRedirectTo: confirmRedirectUrl() },
+    options,
   });
   if (error) throw toAuthError(error);
 
@@ -229,11 +235,14 @@ export async function signUp(email, password) {
   return { session: toSession(data.session), needsConfirmation: !data.session };
 }
 
-export async function signIn(email, password) {
+export async function signIn(email, password, captchaToken = '') {
   const normalized = normalizeEmail(email);
   assertStudentEmail(normalized);
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email: normalized, password });
+  const payload = { email: normalized, password };
+  if (captchaToken) payload.options = { captchaToken };
+
+  const { data, error } = await supabase.auth.signInWithPassword(payload);
   if (error) throw toAuthError(error);
   return toSession(data.session);
 }

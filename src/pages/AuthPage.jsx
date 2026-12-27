@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from '../components/NavLink.jsx';
+import { TurnstileWidget, isTurnstileEnabled } from '../components/TurnstileWidget.jsx';
 import { useSeo } from '../lib/useSeo.js';
 import {
   AuthError,
@@ -41,7 +42,7 @@ const RESEND_COOLDOWN_SECONDS = 60;
 
 // Shown after sign-up (and after "resend" from a sign-in attempt): the account exists but the
 // email hasn't been confirmed yet, so there's nothing to sign in to.
-function CheckEmailView({ email, cooldown, resending, status, onResend, onEditNumber, onSignIn }) {
+function CheckEmailView({ email, cooldown, resending, status, onResend, onEditNumber, onSignIn, onVerifyCaptcha, onExpireCaptcha, captchaReset }) {
   const headingRef = useRef(null);
 
   // Move focus to the new heading so keyboard and screen-reader users land on the change.
@@ -74,6 +75,11 @@ function CheckEmailView({ email, cooldown, resending, status, onResend, onEditNu
         Nothing there? Check your junk folder. Mail to student inboxes can take a few minutes.
       </p>
 
+      <TurnstileWidget
+        onVerify={onVerifyCaptcha}
+        onExpire={onExpireCaptcha}
+        resetSignal={captchaReset}
+      />
       <button type="button" className="auth-secondary" onClick={onResend} disabled={resending || cooldown > 0}>
         {resendLabel}
       </button>
@@ -136,6 +142,8 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
   const [cooldown, setCooldown] = useState(0);
   const [resending, setResending] = useState(false);
   const [resendStatus, setResendStatus] = useState(null);
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaReset, setCaptchaReset] = useState(0);
 
   const numberRef = useRef(null);
   const passwordRef = useRef(null);
@@ -225,19 +233,24 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
       return;
     }
 
+    if (isTurnstileEnabled && !captchaToken) {
+      setErrors({ form: 'Please complete the quick security check below before continuing.' });
+      return;
+    }
+
     setErrors({});
     setBusy(true);
     try {
       const email = buildStudentEmail(digits);
       if (isSignup) {
-        const { session, needsConfirmation } = await signUp(email, password);
+        const { session, needsConfirmation } = await signUp(email, password, captchaToken);
         if (needsConfirmation) {
           showCheckEmail(email);
           return;
         }
         onAuthenticated(session);
       } else {
-        onAuthenticated(await signIn(email, password));
+        onAuthenticated(await signIn(email, password, captchaToken));
       }
     } catch (err) {
       const { field, message, action } = describeError(err);
@@ -245,6 +258,10 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
       if (field !== 'form') focusField(field);
     } finally {
       setBusy(false);
+      if (isTurnstileEnabled) {
+        setCaptchaToken('');
+        setCaptchaReset((n) => n + 1);
+      }
     }
   }
 
@@ -268,10 +285,14 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
   // "Resend email" on the check-your-inbox view.
   async function handleResend() {
     if (!pendingEmail || cooldown > 0 || resending) return;
+    if (isTurnstileEnabled && !captchaToken) {
+      setResendStatus({ kind: 'error', text: 'Complete the security check above before resending.' });
+      return;
+    }
     setResending(true);
     setResendStatus(null);
     try {
-      await resendConfirmation(pendingEmail);
+      await resendConfirmation(pendingEmail, captchaToken);
       setResendStatus({ kind: 'ok', text: 'Sent again. It can take a minute or two to arrive.' });
       setCooldown(RESEND_COOLDOWN_SECONDS);
     } catch (err) {
@@ -281,6 +302,10 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
       });
     } finally {
       setResending(false);
+      if (isTurnstileEnabled) {
+        setCaptchaToken('');
+        setCaptchaReset((n) => n + 1);
+      }
     }
   }
 
@@ -290,7 +315,7 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
     const email = buildStudentEmail(digits);
     setResending(true);
     try {
-      await resendConfirmation(email);
+      await resendConfirmation(email, captchaToken);
       showCheckEmail(email);
     } catch (err) {
       setErrors({
@@ -817,6 +842,12 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
               onResend={handleResend}
               onEditNumber={() => leaveCheckEmail(mode)}
               onSignIn={() => leaveCheckEmail('signin')}
+              onVerifyCaptcha={(token) => {
+                setCaptchaToken(token);
+                setResendStatus(null);
+              }}
+              onExpireCaptcha={() => setCaptchaToken('')}
+              captchaReset={captchaReset}
             />
           ) : (
             <>
@@ -998,6 +1029,15 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
                     )}
                   </div>
                 )}
+
+                <TurnstileWidget
+                  onVerify={(token) => {
+                    setCaptchaToken(token);
+                    setErrors((prev) => ({ ...prev, form: undefined }));
+                  }}
+                  onExpire={() => setCaptchaToken('')}
+                  resetSignal={captchaReset}
+                />
 
                 <button type="submit" className="auth-submit" disabled={busy}>
                   {busy

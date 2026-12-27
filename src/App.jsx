@@ -51,6 +51,9 @@ function App() {
 
   useEffect(() => {
     let live = true;
+    const safetyTimer = setTimeout(() => {
+      if (live) setAuthReady(true);
+    }, 2500);
     getSession()
       .then((s) => {
         if (live) {
@@ -60,13 +63,15 @@ function App() {
       })
       .catch(() => {
         if (live) setAuthReady(true);
-      });
+      })
+      .finally(() => clearTimeout(safetyTimer));
     const stop = onSessionChange((s) => {
       setSession(s);
       setAuthReady(true);
     });
     return () => {
       live = false;
+      clearTimeout(safetyTimer);
       stop();
     };
   }, []);
@@ -2752,7 +2757,7 @@ function App() {
                             <Icons.Zap />
                             <span>Early Fri</span>
                           </button>
-                          {hasUnavoidableClashes && (
+                          {(hasUnavoidableClashes || totalClashes > 0) && (
                             <button
                               type="button"
                               className={`menu-seg-btn is-clashless ${isClashlessActive ? 'active' : ''}`}
@@ -2760,7 +2765,9 @@ function App() {
                             >
                               <Icons.Check />
                               <span>
-                                Clashless (min {generatorResult.minClashCount})
+                                {hasUnavoidableClashes
+                                  ? `Clashless (min ${generatorResult?.minClashCount ?? 0})`
+                                  : 'Clashless'}
                               </span>
                             </button>
                           )}
@@ -2958,7 +2965,7 @@ function App() {
                       <Icons.Zap />
                       <span>Early Fri</span>
                     </button>
-                    {hasUnavoidableClashes && (
+                    {(hasUnavoidableClashes || totalClashes > 0) && (
                       <button
                         type="button"
                         className={`sidebar-pref-btn is-clashless ${isClashlessActive ? 'active' : ''}`}
@@ -2970,7 +2977,9 @@ function App() {
                           <span>Clashless</span>
                         </span>
                         <span className="clashless-btn-meta">
-                          min {generatorResult.minClashCount} {generatorResult.minClashCount === 1 ? 'clash' : 'clashes'}
+                          {hasUnavoidableClashes
+                            ? `min ${generatorResult?.minClashCount ?? 0} ${(generatorResult?.minClashCount ?? 0) === 1 ? 'clash' : 'clashes'}`
+                            : 'fewest clashes'}
                         </span>
                       </button>
                     )}
@@ -2983,9 +2992,11 @@ function App() {
                       {totalClashes > 0 ? <Icons.AlertCircle /> : <Icons.Check />}
                       <span>
                         {totalClashes > 0
-                          ? isClashlessActive
-                            ? `Clashless active · ${totalClashes} clash${totalClashes === 1 ? '' : 'es'}`
-                            : `${PREF_LABELS[generatorResult?.requestedPreference] || schedulePreference} override · ${totalClashes} clash${totalClashes === 1 ? '' : 'es'}`
+                          ? generatorResult?.hasClashes
+                            ? isClashlessActive
+                              ? `Clashless active · ${totalClashes} clash${totalClashes === 1 ? '' : 'es'}`
+                              : `${PREF_LABELS[generatorResult.requestedPreference] || schedulePreference} override · ${totalClashes} clash${totalClashes === 1 ? '' : 'es'}`
+                            : `${totalClashes} Clashing Slot${totalClashes === 1 ? '' : 's'}`
                           : schedulePreference === 'free_day'
                             ? 'Free Day Optimization'
                             : schedulePreference === 'early_friday'
@@ -2998,9 +3009,11 @@ function App() {
                     <div className="schedule-status-meta">
                       {totalClashes > 0 ? (
                         <span>
-                          {isClashlessActive
-                            ? `Fewest clashes possible (${events.length} sessions)`
-                            : `Clashless has ${generatorResult.minClashCount} min (${events.length} sessions)`}
+                          {generatorResult?.hasClashes
+                            ? isClashlessActive
+                              ? `Fewest clashes possible (${events.length} sessions)`
+                              : `Clashless has ${generatorResult.minClashCount} min (${events.length} sessions)`
+                            : `Click Clashless or pick a style (${events.length} sessions)`}
                         </span>
                       ) : !curSolution ? (
                         <strong>{events.length} session{events.length === 1 ? '' : 's'} scheduled · {selectedSemester === 'S1' ? 'Semester 1' : 'Semester 2'}</strong>
@@ -3582,9 +3595,49 @@ function App() {
   );
 }
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error) {
+    trackError('runtime', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f6f8fb', padding: 24, fontFamily: "var(--ss-font-body, 'Plus Jakarta Sans', sans-serif)" }}>
+          <div style={{ maxWidth: 420, width: '100%', background: '#ffffff', border: '1px solid #e2e7ef', borderRadius: 14, padding: 28, textAlign: 'center' }}>
+            <h1 style={{ fontSize: 20, margin: '0 0 8px', color: '#0d1b2e' }}>Something went wrong</h1>
+            <p style={{ fontSize: 14, color: '#43536b', margin: '0 0 18px', lineHeight: 1.55 }}>
+              The page ran into an unexpected error. Reloading usually clears it right up.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{ background: '#0d3460', color: '#ffffff', border: 'none', borderRadius: 9, padding: '10px 18px', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+            >
+              Reload page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
   </React.StrictMode>
 );
 

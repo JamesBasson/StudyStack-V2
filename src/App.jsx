@@ -356,6 +356,7 @@ function App() {
     label = 'Updating timetable…',
     solverOptions = {}
   ) => {
+    const { showClashPopup = true, ...engineOptions } = solverOptions;
     if (solverTimerRef.current) clearTimeout(solverTimerRef.current);
     dismissClashNotice();
     setBusyLabel(label);
@@ -363,25 +364,25 @@ function App() {
       solverTimerRef.current = null;
       let res = null;
       try {
-        res = runSolverNow(targetModules, targetSemester, targetPref, targetMixable, solverOptions);
+        res = runSolverNow(targetModules, targetSemester, targetPref, targetMixable, engineOptions);
       } catch (err) {
         trackError('solver', err, { semester: targetSemester || selectedSemester || '' });
         throw err;
       } finally {
         setBusyLabel('');
       }
-      if (res?.hasClashes) {
+      if (res?.hasClashes && showClashPopup) {
         const prefLabel = PREF_LABELS[res.requestedPreference] || 'your preferred style';
         const clashWord = res.clashCount === 1 ? 'clash' : 'clashes';
         setClashNotice(
           res.clashOverride
             ? {
-                title: `Clash found — trying ${prefLabel} anyway`,
-                message: `Don't worry, this happens to many students. We're showing your ${prefLabel} override (${res.clashCount} ${clashWord}; minimum possible is ${res.minClashCount}). You can switch back to the fewest clashes anytime.`,
+                title: `Clash found — showing ${prefLabel} override`,
+                message: `Don't worry, this happens to many students. You're viewing ${prefLabel} (${res.clashCount} ${clashWord}). Click Clashless in Schedule style anytime to switch to the fewest possible clashes (${res.minClashCount}).`,
               }
             : {
-                title: "Clash found — don't worry!",
-                message: `This happens to many students. Every combination has a clash, so we automatically built the timetable with the fewest possible clashes (${res.clashCount} ${clashWord}). You can still override this to aim for Early Friday or another style if you prefer.`,
+                title: "Clash found — Clashless is now active",
+                message: `Don't worry, this happens to many students. Every combination has a clash, so we selected Clashless by default (fewest possible: ${res.clashCount} ${clashWord}). You can click Morning, Afternoon, Free day, or Early Fri anytime to override it.`,
               }
         );
       }
@@ -398,7 +399,7 @@ function App() {
   };
 
   // Switch between schedule preferences (Morning / Afternoon / Free Day / Early Fri).
-  // When every option has clashes, clicking a preference overrides the least-clash default.
+  // When every option has clashes, clicking a style overrides Clashless without repeating the popup.
   const handleTogglePreference = (newPref) => {
     if (!selectedSemester || !records.length) return;
     const shouldOverride = Boolean(generatorResult?.hasClashes);
@@ -407,8 +408,8 @@ function App() {
       selectedSemester,
       newPref,
       mixableModules,
-      shouldOverride ? `Trying ${PREF_LABELS[newPref] || newPref} anyway…` : 'Updating timetable…',
-      { overridePreference: shouldOverride }
+      shouldOverride ? `Switching to ${PREF_LABELS[newPref] || newPref}…` : 'Updating timetable…',
+      { overridePreference: shouldOverride, showClashPopup: false }
     );
   };
 
@@ -419,8 +420,8 @@ function App() {
       selectedSemester,
       schedulePreference,
       mixableModules,
-      'Finding fewest possible clashes…',
-      { overridePreference: false }
+      'Switching to Clashless…',
+      { overridePreference: false, showClashPopup: false }
     );
   };
 
@@ -839,6 +840,9 @@ function App() {
   };
 
   const curSolution = generatorResult?.allSolutions?.[solutionIndex] || generatorResult?.bestSolution;
+  const hasUnavoidableClashes = Boolean(generatorResult?.hasClashes);
+  const isClashlessActive = Boolean(hasUnavoidableClashes && !generatorResult?.clashOverride);
+  const activeStylePref = isClashlessActive ? null : schedulePreference;
 
   // The page the confirmation email links to. It comes first, even if the person is already signed in.
   if (authLanding) {
@@ -1255,6 +1259,36 @@ function App() {
           border-color: var(--action-primary);
           color: var(--action-primary);
           box-shadow: 0 0 0 1px var(--action-primary);
+        }
+
+        .sidebar-pref-btn.is-clashless {
+          grid-column: 1 / -1;
+          justify-content: space-between;
+          padding: 9px 12px;
+        }
+        .sidebar-pref-btn.is-clashless .clashless-btn-left {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .sidebar-pref-btn.is-clashless .clashless-btn-meta {
+          font-size: 11px;
+          font-weight: 600;
+          opacity: 0.78;
+        }
+        .sidebar-pref-btn.is-clashless.active {
+          background: #fef3c7;
+          border-color: #d97706;
+          color: #92400e;
+          box-shadow: 0 0 0 1px #d97706;
+        }
+        .menu-seg-btn.is-clashless {
+          grid-column: 1 / -1;
+        }
+        .menu-seg-btn.is-clashless.active {
+          background: #fef3c7;
+          color: #92400e;
+          border-color: #f59e0b;
         }
 
         .menu-account-email {
@@ -2688,7 +2722,7 @@ function App() {
                         <div className="menu-pref-grid" role="group" aria-label="Schedule style">
                           <button
                             type="button"
-                            className={`menu-seg-btn ${schedulePreference === 'morning' ? 'active' : ''}`}
+                            className={`menu-seg-btn ${activeStylePref === 'morning' ? 'active' : ''}`}
                             onClick={() => handleTogglePreference('morning')}
                           >
                             <Icons.Sun />
@@ -2696,7 +2730,7 @@ function App() {
                           </button>
                           <button
                             type="button"
-                            className={`menu-seg-btn ${schedulePreference === 'afternoon' ? 'active' : ''}`}
+                            className={`menu-seg-btn ${activeStylePref === 'afternoon' ? 'active' : ''}`}
                             onClick={() => handleTogglePreference('afternoon')}
                           >
                             <Icons.Sunset />
@@ -2704,7 +2738,7 @@ function App() {
                           </button>
                           <button
                             type="button"
-                            className={`menu-seg-btn ${schedulePreference === 'free_day' ? 'active' : ''}`}
+                            className={`menu-seg-btn ${activeStylePref === 'free_day' ? 'active' : ''}`}
                             onClick={() => handleTogglePreference('free_day')}
                           >
                             <Icons.Coffee />
@@ -2712,12 +2746,24 @@ function App() {
                           </button>
                           <button
                             type="button"
-                            className={`menu-seg-btn ${schedulePreference === 'early_friday' ? 'active' : ''}`}
+                            className={`menu-seg-btn ${activeStylePref === 'early_friday' ? 'active' : ''}`}
                             onClick={() => handleTogglePreference('early_friday')}
                           >
                             <Icons.Zap />
                             <span>Early Fri</span>
                           </button>
+                          {hasUnavoidableClashes && (
+                            <button
+                              type="button"
+                              className={`menu-seg-btn is-clashless ${isClashlessActive ? 'active' : ''}`}
+                              onClick={handleUseLeastClashes}
+                            >
+                              <Icons.Check />
+                              <span>
+                                Clashless (min {generatorResult.minClashCount})
+                              </span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2878,8 +2924,8 @@ function App() {
                   <div className="sidebar-pref-grid" role="group" aria-label="Schedule style">
                     <button
                       type="button"
-                      className={`sidebar-pref-btn ${schedulePreference === 'morning' ? 'active' : ''}`}
-                      aria-pressed={schedulePreference === 'morning'}
+                      className={`sidebar-pref-btn ${activeStylePref === 'morning' ? 'active' : ''}`}
+                      aria-pressed={activeStylePref === 'morning'}
                       onClick={() => handleTogglePreference('morning')}
                     >
                       <Icons.Sun />
@@ -2887,8 +2933,8 @@ function App() {
                     </button>
                     <button
                       type="button"
-                      className={`sidebar-pref-btn ${schedulePreference === 'afternoon' ? 'active' : ''}`}
-                      aria-pressed={schedulePreference === 'afternoon'}
+                      className={`sidebar-pref-btn ${activeStylePref === 'afternoon' ? 'active' : ''}`}
+                      aria-pressed={activeStylePref === 'afternoon'}
                       onClick={() => handleTogglePreference('afternoon')}
                     >
                       <Icons.Sunset />
@@ -2896,8 +2942,8 @@ function App() {
                     </button>
                     <button
                       type="button"
-                      className={`sidebar-pref-btn ${schedulePreference === 'free_day' ? 'active' : ''}`}
-                      aria-pressed={schedulePreference === 'free_day'}
+                      className={`sidebar-pref-btn ${activeStylePref === 'free_day' ? 'active' : ''}`}
+                      aria-pressed={activeStylePref === 'free_day'}
                       onClick={() => handleTogglePreference('free_day')}
                     >
                       <Icons.Coffee />
@@ -2905,13 +2951,29 @@ function App() {
                     </button>
                     <button
                       type="button"
-                      className={`sidebar-pref-btn ${schedulePreference === 'early_friday' ? 'active' : ''}`}
-                      aria-pressed={schedulePreference === 'early_friday'}
+                      className={`sidebar-pref-btn ${activeStylePref === 'early_friday' ? 'active' : ''}`}
+                      aria-pressed={activeStylePref === 'early_friday'}
                       onClick={() => handleTogglePreference('early_friday')}
                     >
                       <Icons.Zap />
                       <span>Early Fri</span>
                     </button>
+                    {hasUnavoidableClashes && (
+                      <button
+                        type="button"
+                        className={`sidebar-pref-btn is-clashless ${isClashlessActive ? 'active' : ''}`}
+                        aria-pressed={isClashlessActive}
+                        onClick={handleUseLeastClashes}
+                      >
+                        <span className="clashless-btn-left">
+                          <Icons.Check />
+                          <span>Clashless</span>
+                        </span>
+                        <span className="clashless-btn-meta">
+                          min {generatorResult.minClashCount} {generatorResult.minClashCount === 1 ? 'clash' : 'clashes'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2921,7 +2983,9 @@ function App() {
                       {totalClashes > 0 ? <Icons.AlertCircle /> : <Icons.Check />}
                       <span>
                         {totalClashes > 0
-                          ? `${totalClashes} Clashing Slot${totalClashes === 1 ? '' : 's'}`
+                          ? isClashlessActive
+                            ? `Clashless active · ${totalClashes} clash${totalClashes === 1 ? '' : 'es'}`
+                            : `${PREF_LABELS[generatorResult?.requestedPreference] || schedulePreference} override · ${totalClashes} clash${totalClashes === 1 ? '' : 'es'}`
                           : schedulePreference === 'free_day'
                             ? 'Free Day Optimization'
                             : schedulePreference === 'early_friday'
@@ -2934,9 +2998,9 @@ function App() {
                     <div className="schedule-status-meta">
                       {totalClashes > 0 ? (
                         <span>
-                          {generatorResult?.clashOverride
-                            ? `Showing your ${PREF_LABELS[generatorResult.requestedPreference] || schedulePreference} override (${events.length} sessions)`
-                            : `Fewest clashes possible (${events.length} sessions) — override anytime`}
+                          {isClashlessActive
+                            ? `Fewest clashes possible (${events.length} sessions)`
+                            : `Clashless has ${generatorResult.minClashCount} min (${events.length} sessions)`}
                         </span>
                       ) : !curSolution ? (
                         <strong>{events.length} session{events.length === 1 ? '' : 's'} scheduled · {selectedSemester === 'S1' ? 'Semester 1' : 'Semester 2'}</strong>
@@ -3097,17 +3161,18 @@ function App() {
                     <span>
                       {generatorResult.clashOverride ? (
                         <>
-                          <strong>{PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} override</strong>
+                          <strong>{PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} override active</strong>
                           {' · '}
                           {generatorResult.clashCount} {generatorResult.clashCount === 1 ? 'clash' : 'clashes'}
                           {generatorResult.clashCount > generatorResult.minClashCount
-                            ? ` (min ${generatorResult.minClashCount})`
+                            ? ` (Clashless has ${generatorResult.minClashCount})`
                             : ' (lowest possible)'}
                         </>
                       ) : (
                         <>
-                          <strong>{generatorResult.clashCount} {generatorResult.clashCount === 1 ? 'clash' : 'clashes'}</strong>
-                          {' · fewest possible — pick another style to override'}
+                          <strong>Clashless active</strong>
+                          {' · '}
+                          {generatorResult.clashCount} {generatorResult.clashCount === 1 ? 'clash' : 'clashes'} (fewest possible)
                         </>
                       )}
                     </span>
@@ -3119,7 +3184,7 @@ function App() {
                         className="clash-override-btn primary"
                         onClick={handleUseLeastClashes}
                       >
-                        Fewest clashes
+                        Switch to Clashless
                       </button>
                     )}
                     {generatorResult.uniqueClashMessages?.length > 0 && (

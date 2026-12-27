@@ -303,6 +303,7 @@ export function useFriendsShare({ userKey, events, semester, ready }) {
   const mineRef = useRef(null);
   mineRef.current = mine;
   const lastSyncRef = useRef('');
+  const seenCodesRef = useRef(new Set());
   const deleteTimerRef = useRef(null);
   const pendingDeleteRef = useRef(null);
   pendingDeleteRef.current = pendingDelete;
@@ -358,12 +359,13 @@ export function useFriendsShare({ userKey, events, semester, ready }) {
     setNotice('');
     try {
       const f = await addFriendByCode(code);
+      seenCodesRef.current.add(f.code);
       setFriends((prev) => [...prev.filter((x) => x.code !== f.code), f]);
       setSelected((prev) => (prev.includes(f.code) ? prev : [...prev, f.code]));
       setNotice(
         mineRef.current?.enabled
-          ? `Added ${f.name} to your friends.`
-          : `Added ${f.name}. Create your link to share your free time back.`
+          ? `Connected with ${f.name} — you're now on each other's friends lists.`
+          : `Added ${f.name}. Create your share link to appear on their list too.`
       );
       return true;
     } catch (e) {
@@ -377,6 +379,7 @@ export function useFriendsShare({ userKey, events, semester, ready }) {
   // Load user share + friends on login
   useEffect(() => {
     if (!userKey) {
+      seenCodesRef.current = new Set();
       setMine(null);
       setFriends([]);
       setSelected([]);
@@ -388,6 +391,7 @@ export function useFriendsShare({ userKey, events, semester, ready }) {
       try {
         const [m, f] = await Promise.all([loadMyShare(), loadFriends()]);
         if (cancelled) return;
+        seenCodesRef.current = new Set(f.map((x) => x.code));
         setMine(m);
         setFriends(f);
         setSelected(f.map((x) => x.code));
@@ -426,7 +430,22 @@ export function useFriendsShare({ userKey, events, semester, ready }) {
     try {
       const list = await loadFriends();
       const hiddenCode = pendingDeleteRef.current?.code;
-      setFriends(hiddenCode ? list.filter((x) => x.code !== hiddenCode) : list);
+      const visible = hiddenCode ? list.filter((x) => x.code !== hiddenCode) : list;
+      const newlyAdded = [];
+      for (const f of visible) {
+        if (!seenCodesRef.current.has(f.code)) {
+          seenCodesRef.current.add(f.code);
+          newlyAdded.push(f.code);
+        }
+      }
+      setFriends(visible);
+      if (newlyAdded.length > 0) {
+        setSelected((prev) => {
+          const next = new Set(prev);
+          newlyAdded.forEach((c) => next.add(c));
+          return Array.from(next);
+        });
+      }
     } catch (e) {
       setError(friendlyError(e));
     }
@@ -453,8 +472,15 @@ export function useFriendsShare({ userKey, events, semester, ready }) {
       const row = await upsertMyShare(mineRef.current, { name: clean, semester, events: myBusy, enabled: true });
       try { localStorage.setItem(NAME_KEY, clean); } catch { /* ignore */ }
       lastSyncRef.current = JSON.stringify([semester, clean, myBusy]);
+      const hadMine = Boolean(mineRef.current);
       setMine(row);
-      setNotice(mineRef.current ? 'Display name updated.' : 'Share link ready. Copy it or let friends scan your QR code.');
+      setNotice(
+        hadMine
+          ? 'Display name updated.'
+          : friends.length > 0
+            ? 'Share link ready. Friends you added will now see you on their list too.'
+            : 'Share link ready. Copy it or let friends scan your QR code.'
+      );
       return true;
     } catch (e) {
       setError(friendlyError(e));

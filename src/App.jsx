@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { generateTimetable, isMatchingSemester, parseTimeRange } from './lib/timetableGenerator.js';
 import { exportTimetablePdf } from './lib/timetablePdf.js';
 import { parsePdf } from './lib/pdfParser.js';
-import { buildCsv } from './lib/pdfTableParser.js';
 import { LandingPage } from './pages/LandingPage.jsx';
 import { AuthPage } from './pages/AuthPage.jsx';
 import { EmailConfirmedPage } from './pages/EmailConfirmedPage.jsx';
@@ -69,14 +68,13 @@ function App() {
     };
   }, []);
 
-  const [activeTab, setActiveTab] = useState('list'); // 'list' | 'grid' | 'table'
+  const [activeTab, setActiveTab] = useState('list'); // 'list' | 'grid'
   const [uploadState, setUploadState] = useState('idle'); // 'idle' | 'processing' | 'done'
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [parsedData, setParsedData] = useState(null);
-  const [searchFilter, setSearchFilter] = useState('');
   const [selectedModuleFilter, setSelectedModuleFilter] = useState('ALL');
   const [selectedSemester, setSelectedSemester] = useState(null); // null | 'S1' | 'S2'
 
@@ -555,7 +553,6 @@ function App() {
     setSelectedFileName('');
     setSelectedEvent(null);
     setSelectedModuleFilter('ALL');
-    setSearchFilter('');
     setUploadError('');
     setUploadState('idle');
     setBusyLabel('');
@@ -684,18 +681,6 @@ function App() {
     e.dataTransfer.dropEffect = 'copy';
   };
 
-  const downloadFile = (content, fileName, mimeType) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
   const downloadPdf = async () => {
     if (!schedule || !selectedSemester) return;
     setIsExporting(true);
@@ -717,19 +702,6 @@ function App() {
       setIsExporting(false);
     }
   };
-
-  const filteredTableRecords = useMemo(() => {
-    if (!searchFilter.trim()) return records;
-    const q = searchFilter.toLowerCase();
-    return records.filter(
-      (r) =>
-        r.module.toLowerCase().includes(q) ||
-        r.venue.toLowerCase().includes(q) ||
-        r.group.toLowerCase().includes(q) ||
-        r.day.toLowerCase().includes(q) ||
-        r.activity.toLowerCase().includes(q)
-    );
-  }, [records, searchFilter]);
 
   const curSolution = generatorResult?.allSolutions?.[solutionIndex] || generatorResult?.bestSolution;
 
@@ -1189,7 +1161,7 @@ function App() {
 
         .menu-view-grid {
           display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 3px;
           background: var(--bg-subtle);
           border: 1px solid var(--border-color);
@@ -1259,11 +1231,6 @@ function App() {
           gap: 12px;
           font-size: 13px;
           color: var(--action-primary);
-        }
-
-        .table-back-mobile {
-          display: none;
-          align-self: flex-start;
         }
 
         /* Buttons & Segmented Controls */
@@ -2074,154 +2041,6 @@ function App() {
           justify-content: flex-end;
         }
 
-        /* Tabular View Page */
-        .table-view-container {
-          padding: 20px;
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-          max-width: 1440px;
-          width: 100%;
-          margin: 0 auto;
-        }
-
-        .table-summary-bar {
-          background: var(--bg-surface);
-          border: 1px solid var(--border-color);
-          border-radius: 6px;
-          padding: 14px 18px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 12px;
-        }
-
-        .summary-left {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          font-size: 14px;
-          color: var(--text-primary);
-        }
-
-        .summary-badge {
-          font-family: var(--font-mono);
-          font-size: 12px;
-          font-weight: 600;
-          color: var(--success);
-          background: var(--success-bg);
-          border: 1px solid var(--success-border);
-          padding: 3px 8px;
-          border-radius: 3px;
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-        }
-
-        .search-control {
-          position: relative;
-          width: 100%;
-        }
-
-        .search-icon {
-          position: absolute;
-          left: 12px;
-          top: 50%;
-          transform: translateY(-50%);
-          color: var(--text-muted);
-          display: flex;
-        }
-
-        .table-search-input {
-          width: 100%;
-          padding: 10px 14px 10px 36px;
-          font-family: var(--font-sans);
-          font-size: 13px;
-          background: var(--bg-surface);
-          border: 1px solid var(--border-color);
-          border-radius: 4px;
-          color: var(--text-primary);
-          outline: none;
-        }
-
-        .table-search-input:focus {
-          border-color: #94a3b8;
-        }
-
-        .data-table-wrap {
-          background: var(--bg-surface);
-          border: 1px solid var(--border-color);
-          border-radius: 14px;
-          overflow-x: auto;
-          -webkit-overflow-scrolling: touch;
-          max-height: calc(100vh - 240px);
-        }
-
-        .data-table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: 13px;
-          font-variant-numeric: tabular-nums;
-          text-align: left;
-        }
-
-        .data-table th {
-          background: var(--bg-subtle);
-          color: var(--text-secondary);
-          font-size: 11.5px;
-          font-weight: 700;
-          letter-spacing: 0.03em;
-          text-transform: uppercase;
-          padding: 10px 14px;
-          position: sticky;
-          top: 0;
-          border-bottom: 1px solid var(--border-color);
-          white-space: nowrap;
-          z-index: 10;
-        }
-
-        .data-table td {
-          padding: 9px 14px;
-          height: 40px;
-          border-bottom: 1px solid var(--border-subtle);
-          color: var(--text-primary);
-          white-space: nowrap;
-        }
-
-        .data-table tr:hover td {
-          background: var(--bg-subtle);
-        }
-
-        .badge-tag {
-          display: inline-block;
-          font-family: var(--font-mono);
-          font-size: 11px;
-          padding: 2px 6px;
-          border-radius: 3px;
-          border: 1px solid var(--border-color);
-          background: var(--bg-subtle);
-          color: var(--text-secondary);
-        }
-
-        .badge-l {
-          background: #eff6ff;
-          border-color: #bfdbfe;
-          color: #1e40af;
-        }
-
-        .badge-p {
-          background: #fffbeb;
-          border-color: #fde68a;
-          color: #92400e;
-        }
-
-        .badge-t {
-          background: #faf5ff;
-          border-color: #e9d5ff;
-          color: #6b21a8;
-        }
-
         .font-mono {
           font-family: var(--font-mono);
         }
@@ -2266,7 +2085,6 @@ function App() {
           .menu-section-mobile-only { display: flex; }
           .menu-pref-mobile-only { display: flex; flex-direction: column; gap: 7px; }
           .sidebar-pref-section { display: none; }
-          .table-back-mobile { display: inline-flex; }
           .user-menu-trigger {
             min-height: 40px;
             padding: 6px 11px;
@@ -2300,13 +2118,11 @@ function App() {
 
           .canvas-toolbar { padding: 10px 12px; }
           .timetable-container { padding: 12px; -webkit-overflow-scrolling: touch; }
-          .table-view-container { padding: 12px; }
-          .data-table-wrap { max-height: none; }
           .setup-workflow-card { padding: 20px 16px; margin: 12px; }
           .clash-warning-box { margin: 12px 12px 0; }
 
           /* 16px stops iOS Safari zooming the page when a field gets focus. */
-          .table-search-input, .group-select { font-size: 16px; min-height: 40px; }
+          .group-select { font-size: 16px; min-height: 40px; }
         }
 
         @media (max-width: 640px) {
@@ -2426,16 +2242,6 @@ function App() {
               <Icons.Calendar />
               <span>Grid</span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'table'}
-              className={`view-tab-btn ${activeTab === 'table' ? 'active' : ''}`}
-              onClick={() => setActiveTab('table')}
-            >
-              <Icons.Table />
-              <span>Records</span>
-            </button>
           </div>
         )}
 
@@ -2507,14 +2313,6 @@ function App() {
                         >
                           <Icons.Calendar />
                           <span>Grid</span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`menu-seg-btn ${activeTab === 'table' ? 'active' : ''}`}
-                          onClick={() => { setActiveTab('table'); setMenuOpen(false); }}
-                        >
-                          <Icons.Table />
-                          <span>Records</span>
                         </button>
                       </div>
                     </div>
@@ -2662,8 +2460,7 @@ function App() {
         </div>
       </header>
 
-      {activeTab !== 'table' ? (
-        <div className={`workspace-grid${records.length > 0 && selectedSemester ? ' has-timetable' : ''}`}>
+      <div className={`workspace-grid${records.length > 0 && selectedSemester ? ' has-timetable' : ''}`}>
           {/* Left Control Rail */}
           <aside className="sidebar-rail">
             <div className="sidebar-section">
@@ -3311,148 +3108,6 @@ function App() {
             </div>
           </main>
         </div>
-      ) : (
-        /* Tabular View */
-        <div className="table-view-container">
-          <button
-            type="button"
-            className="btn btn-sm table-back-mobile"
-            onClick={() => setActiveTab('list')}
-          >
-            <Icons.ChevronLeft />
-            <span>Back to classes</span>
-          </button>
-
-          {parsedData ? (
-            <div className="table-summary-bar">
-              <div className="summary-left">
-                <span className="summary-badge">
-                  <Icons.Check /> Parsed
-                </span>
-                <span>
-                  <strong>{records.length}</strong> total records from{' '}
-                  <span className="font-mono">{parsedData.originalName}</span>
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  className="btn"
-                  onClick={() =>
-                    downloadFile(
-                      parsedData.csvContent || buildCsv(parsedData.records || []),
-                      `${(parsedData.originalName || 'timetable').replace(/\.[^.]+$/, '')}.csv`,
-                      'text/csv'
-                    )
-                  }
-                >
-                  <Icons.Download />
-                  <span>Download CSV</span>
-                </button>
-                <button
-                  className="btn"
-                  onClick={() =>
-                    downloadFile(
-                      JSON.stringify(parsedData.records, null, 2),
-                      `${(parsedData.originalName || 'timetable').replace(/\.[^.]+$/, '')}.json`,
-                      'application/json'
-                    )
-                  }
-                >
-                  <Icons.Download />
-                  <span>Download JSON</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="table-summary-bar">
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                No active dataset. Upload a schedule PDF to inspect extracted table rows.
-              </span>
-              <button
-                className="btn btn-primary"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Icons.Upload />
-                <span>Upload PDF</span>
-              </button>
-            </div>
-          )}
-
-          <div className="search-control">
-            <span className="search-icon">
-              <Icons.Search />
-            </span>
-            <input
-              type="text"
-              className="table-search-input"
-              placeholder="Filter parsed records by module code, venue, group, day, or activity…"
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-            />
-          </div>
-
-          <div className="data-table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Module</th>
-                  <th>Semester</th>
-                  <th>Group</th>
-                  <th>Language</th>
-                  <th>Activity</th>
-                  <th>Day</th>
-                  <th>Time</th>
-                  <th>Venue</th>
-                  <th>Campus</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTableRecords.map((r, i) => (
-                  <tr key={i}>
-                    <td className="font-mono" style={{ fontWeight: 600 }}>
-                      {r.module}
-                    </td>
-                    <td className="font-mono">{r.semester}</td>
-                    <td className="font-mono">{r.group}</td>
-                    <td className="font-mono">{r.language}</td>
-                    <td>
-                      <span className={`badge-tag badge-${(r.activity || '').toLowerCase()}`}>
-                        {r.activity === 'L'
-                          ? 'Lecture'
-                          : r.activity === 'P'
-                            ? 'Practical'
-                            : r.activity === 'T'
-                              ? 'Tutorial'
-                              : r.activity || '–'}
-                      </span>
-                    </td>
-                    <td>{r.day}</td>
-                    <td className="font-mono">{r.time}</td>
-                    <td>{r.venue}</td>
-                    <td>{r.campus}</td>
-                  </tr>
-                ))}
-                {!filteredTableRecords.length && (
-                  <tr>
-                    <td
-                      colSpan={9}
-                      style={{
-                        textAlign: 'center',
-                        padding: 36,
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      {records.length === 0
-                        ? 'No data parsed yet. Upload a schedule PDF to view rows.'
-                        : 'No records matching the filter query.'}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       <EventInspector event={selectedEvent} onClose={() => setSelectedEvent(null)} />
       <FriendsModal share={share} />

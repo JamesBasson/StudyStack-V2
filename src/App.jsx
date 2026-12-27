@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { generateTimetable, isMatchingSemester, parseTimeRange } from './lib/timetableGenerator.js';
+import { buildDecisionUnits, generateTimetable, isMatchingSemester, parseTimeRange } from './lib/timetableGenerator.js';
 import { exportTimetablePdf } from './lib/timetablePdf.js';
 import { parsePdf } from './lib/pdfParser.js';
 import { LandingPage } from './pages/LandingPage.jsx';
@@ -27,6 +27,7 @@ import { Icons } from './components/Icons.jsx';
 import { EventInspector } from './components/EventInspector.jsx';
 import { GeneratingOverlay } from './components/GeneratingOverlay.jsx';
 import { PortalGuideModal } from './components/PortalGuideModal.jsx';
+import { GroupsSignUpModal } from './components/GroupsSignUpModal.jsx';
 import { FriendsModal, useFriendsShare } from './components/FriendsModal.jsx';
 import { ClassListView } from './components/ClassListView.jsx';
 
@@ -151,6 +152,8 @@ function App() {
 
   // Selected group allocations: { [unitKey]: groupCode }
   const [selectedGroups, setSelectedGroups] = useState({});
+  // User-locked/forced groups: { [unitKey]: groupCode }
+  const [lockedGroups, setLockedGroups] = useState({});
 
   // 4 Optimization Preferences: 'morning' | 'afternoon' | 'free_day' | 'early_friday'
   const [schedulePreference, setSchedulePreference] = useState('morning');
@@ -162,6 +165,7 @@ function App() {
   const [solutionIndex, setSolutionIndex] = useState(0);
 
   const [guideOpen, setGuideOpen] = useState(false);
+  const [groupsModalOpen, setGroupsModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
   const [clashNotice, setClashNotice] = useState(null); // { title, message } | null
@@ -311,14 +315,46 @@ function App() {
     });
   }, [records, selectedSemester, enrolledModules, mixableModules, moduleThemesMap]);
 
+  const pruneLockedGroupsForModules = (locks, mods) => {
+    if (!locks || typeof locks !== 'object') return {};
+    const modSet = new Set(mods || []);
+    const next = {};
+    for (const [k, v] of Object.entries(locks)) {
+      const mod = k.split('_')[0];
+      if (modSet.has(mod) && v) next[k] = v;
+    }
+    return next;
+  };
+
+  const modalMode = selectedSemester ? 'timetable' : 'setup';
+  const modalModules = selectedSemester ? enrolledModules : setupEnrolledModules;
+  const modalSemester = selectedSemester || setupSemester || 'S2';
+  const modalMixable = selectedSemester ? mixableModules : setupMixableModules;
+
+  const activeModalUnits = useMemo(() => {
+    if (!records.length || !modalModules.length) return [];
+    return buildDecisionUnits(records, modalModules, modalSemester, modalMixable);
+  }, [records, modalModules, modalSemester, modalMixable]);
+
+  const activeLockCount = useMemo(() => {
+    if (!activeModalUnits.length) return 0;
+    return activeModalUnits.filter((u) =>
+      Boolean(lockedGroups[u.unitKey] || lockedGroups[`${u.module}_${u.activity}`])
+    ).length;
+  }, [activeModalUnits, lockedGroups]);
+
   // Run solver for a specific module list, semester, preference, and mixable list
   const runSolverNow = (targetModules, targetSemester, targetPref, targetMixable, solverOptions = {}) => {
     const mods = targetModules && targetModules.length > 0 ? targetModules : availableModulesForSemester;
     const sem = targetSemester || selectedSemester || 'S2';
     const pref = targetPref || schedulePreference || 'morning';
     const mixMods = targetMixable !== undefined ? targetMixable : mixableModules;
+    const effectiveLocks = solverOptions?.lockedGroups !== undefined ? solverOptions.lockedGroups : lockedGroups;
 
-    const res = generateTimetable(records, mods, pref, sem, mixMods, 200, null, solverOptions);
+    const res = generateTimetable(records, mods, pref, sem, mixMods, 200, null, {
+      ...solverOptions,
+      lockedGroups: effectiveLocks,
+    });
     setGeneratorResult(res);
     setSchedulePreference(pref);
     setSelectedSemester(sem);
@@ -400,7 +436,12 @@ function App() {
     const pref = setupPreference || 'morning';
     const mods = setupEnrolledModules.length > 0 ? setupEnrolledModules : availableModulesForSemester;
     const mixMods = setupMixableModules.filter(m => mods.includes(m));
-    runSolver(mods, sem, pref, mixMods, 'Generating your timetable…', { overridePreference: false });
+    const prunedLocks = pruneLockedGroupsForModules(lockedGroups, mods);
+    setLockedGroups(prunedLocks);
+    runSolver(mods, sem, pref, mixMods, 'Generating your timetable…', {
+      overridePreference: false,
+      lockedGroups: prunedLocks,
+    });
   };
 
   // Switch between schedule preferences (Morning / Afternoon / Free Day / Early Fri).
@@ -435,7 +476,8 @@ function App() {
     const newMods = Array.from(new Set(matching.map(r => r.module))).sort();
     const newMix = mixableModules.filter(m => newMods.includes(m));
     setSelectedModuleFilter('ALL');
-    runSolver(newMods, newSem, schedulePreference, newMix);
+    setLockedGroups({});
+    runSolver(newMods, newSem, schedulePreference, newMix, 'Updating timetable…', { lockedGroups: {} });
   };
 
   // Toggle mixable status for a module in active timetable
@@ -469,8 +511,10 @@ function App() {
       nextMods = [...enrolledModules, mod].sort();
     }
     const nextMix = mixableModules.filter(m => nextMods.includes(m));
+    const nextLocks = pruneLockedGroupsForModules(lockedGroups, nextMods);
     setEnrolledModules(nextMods);
     setMixableModules(nextMix);
+    setLockedGroups(nextLocks);
     if (selectedModuleFilter === mod) {
       setSelectedModuleFilter('ALL');
     }
@@ -480,7 +524,27 @@ function App() {
       setSolutionIndex(0);
       return;
     }
-    runSolver(nextMods, selectedSemester, schedulePreference, nextMix);
+    runSolver(nextMods, selectedSemester, schedulePreference, nextMix, 'Updating timetable…', {
+      lockedGroups: nextLocks,
+    });
+  };
+
+  const handleApplyGroupsModal = (nextLocks, shouldReSolve) => {
+    setLockedGroups(nextLocks || {});
+    if (selectedSemester && shouldReSolve && records.length > 0 && enrolledModules.length > 0) {
+      runSolver(
+        enrolledModules,
+        selectedSemester,
+        schedulePreference,
+        mixableModules,
+        'Updating around forced groups…',
+        {
+          lockedGroups: nextLocks || {},
+          overridePreference: Boolean(generatorResult?.clashOverride),
+          showClashPopup: false,
+        }
+      );
+    }
   };
 
   // Manually override group for an activity or period unitKey
@@ -540,6 +604,7 @@ function App() {
     setSelectedFileName(s.fileName || saved.parsedData.originalName || '');
     setUploadState('done');
     initSetup(saved.parsedData.records);
+    setLockedGroups(s.lockedGroups || {});
     if (s.semester) {
       setSelectedSemester(s.semester);
       setEnrolledModules(s.enrolledModules || []);
@@ -557,6 +622,7 @@ function App() {
     enrolledModules,
     mixableModules,
     selectedGroups,
+    lockedGroups,
   });
 
   const goToAuth = (intent) => {
@@ -651,6 +717,7 @@ function App() {
       enrolledModules,
       mixableModules,
       selectedGroups,
+      lockedGroups,
     };
 
     if (!session?.email) {
@@ -666,7 +733,7 @@ function App() {
       );
     }, 1200);
     return () => clearTimeout(t);
-  }, [authReady, hydrated, session?.email, parsedData, selectedFileName, selectedSemester, schedulePreference, enrolledModules, mixableModules, selectedGroups]);
+  }, [authReady, hydrated, session?.email, parsedData, selectedFileName, selectedSemester, schedulePreference, enrolledModules, mixableModules, selectedGroups, lockedGroups]);
 
   const handleSignOut = async () => {
     if (solverTimerRef.current) {
@@ -683,6 +750,7 @@ function App() {
     setMixableModules([]);
     setSetupMixableModules([]);
     setSelectedGroups({});
+    setLockedGroups({});
     setGeneratorResult(null);
     setSolutionIndex(0);
     setSelectedFileName('');
@@ -694,6 +762,7 @@ function App() {
     dismissClashNotice();
     setMenuOpen(false);
     setGuideOpen(false);
+    setGroupsModalOpen(false);
     setActiveTab('list');
     setHydrated(false);
     navigateTo('landing');
@@ -784,6 +853,8 @@ function App() {
       setSelectedEvent(null);
       setSelectedSemester(null);
       setSelectedGroups({});
+      setLockedGroups({});
+      setGroupsModalOpen(false);
       setGeneratorResult(null);
       setSolutionIndex(0);
       setParsedData(data);
@@ -1842,6 +1913,90 @@ function App() {
           box-shadow: 0 0 0 2px rgba(29, 92, 209, 0.14);
         }
 
+        .signup-cta-btn {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px solid #bfdbfe;
+          background: #eff6ff;
+          color: #0d3460;
+          cursor: pointer;
+          text-align: left;
+          transition: background 0.12s ease, border-color 0.12s ease;
+        }
+        .signup-cta-btn:hover {
+          background: #dbeafe;
+          border-color: #93c5fd;
+        }
+        .signup-cta-left {
+          display: flex;
+          align-items: flex-start;
+          gap: 9px;
+          min-width: 0;
+        }
+        .signup-cta-icon {
+          margin-top: 2px;
+          color: #1d5cd1;
+          flex-shrink: 0;
+        }
+        .signup-cta-title {
+          font-size: 13px;
+          font-weight: 700;
+          color: #0d3460;
+          line-height: 1.25;
+        }
+        .signup-cta-sub {
+          font-size: 11.5px;
+          color: #43536b;
+          margin-top: 2px;
+          line-height: 1.3;
+        }
+        .lock-count-badge {
+          font-family: var(--font-mono);
+          font-size: 11px;
+          font-weight: 700;
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: #fef3c7;
+          border: 1px solid #f59e0b;
+          color: #92400e;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .activity-lock-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          margin-left: 5px;
+          padding: 1px 5px;
+          border-radius: 4px;
+          background: #fef3c7;
+          border: 1px solid #fcd34d;
+          color: #92400e;
+          font-family: var(--font-mono);
+          font-size: 10px;
+          font-weight: 700;
+          vertical-align: middle;
+        }
+        .setup-actions-row {
+          margin-top: 24px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 10px;
+        }
+        .setup-actions-hint {
+          margin-top: 10px;
+          text-align: center;
+          font-size: 12px;
+          color: var(--text-muted);
+        }
+
         /* Setup Workflow Screen (Module Selection + Mixing + Preference) */
         .setup-workflow-card {
           background: var(--bg-surface);
@@ -2690,6 +2845,23 @@ function App() {
                         type="button"
                         role="menuitem"
                         className="menu-item-btn"
+                        onClick={() => { setMenuOpen(false); setGroupsModalOpen(true); }}
+                      >
+                        <span className="menu-item-left">
+                          <Icons.Lock />
+                          <span>Sign-up list &amp; locks</span>
+                        </span>
+                        <span className="menu-item-meta">
+                          {activeLockCount > 0 ? `${activeLockCount} locked` : 'Groups'}
+                        </span>
+                      </button>
+                    )}
+
+                    {records.length > 0 && selectedSemester && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item-btn"
                         disabled={isExporting}
                         onClick={() => { setMenuOpen(false); downloadPdf(); }}
                       >
@@ -3057,6 +3229,35 @@ function App() {
                   )}
                 </div>
 
+                <div className="sidebar-section">
+                  <div className="sidebar-heading">
+                    <span>Portal sign-up</span>
+                    {activeLockCount > 0 && (
+                      <span className="lock-count-badge">{activeLockCount} locked</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="signup-cta-btn"
+                    onClick={() => setGroupsModalOpen(true)}
+                  >
+                    <span className="signup-cta-left">
+                      <span className="signup-cta-icon">
+                        <Icons.Lock />
+                      </span>
+                      <span>
+                        <span className="signup-cta-title" style={{ display: 'block' }}>
+                          Sign-up list &amp; forced groups
+                        </span>
+                        <span className="signup-cta-sub" style={{ display: 'block' }}>
+                          See exact groups to register or lock forced ones
+                        </span>
+                      </span>
+                    </span>
+                    <Icons.ChevronRight />
+                  </button>
+                </div>
+
                 <div className="sidebar-section sidebar-section-modules">
                   <div className="sidebar-heading">
                     <span>Enrolled modules ({enrolledModules.length})</span>
@@ -3125,10 +3326,17 @@ function App() {
                         <div className="activity-selectors-grid">
                           {Object.entries(item.activities).map(([key, actInfo]) => {
                             const chosen = selectedGroups[actInfo.unitKey] || actInfo.groups[0];
+                            const baseKey = `${item.module}_${key.startsWith('L') ? 'L' : key}`;
+                            const isUnitLocked = Boolean(lockedGroups[actInfo.unitKey] || lockedGroups[baseKey]);
                             return (
                               <div key={key} className="activity-row">
                                 <span className="activity-label">
                                   {actInfo.label}:
+                                  {isUnitLocked && (
+                                    <span className="activity-lock-badge" title="Forced group locked">
+                                      Locked
+                                    </span>
+                                  )}
                                 </span>
                                 <select
                                   className="group-select"
@@ -3344,6 +3552,7 @@ function App() {
                               const mods = Array.from(new Set(m.map(r => r.module))).sort();
                               setSetupEnrolledModules(mods);
                               setSetupMixableModules([]);
+                              setLockedGroups({});
                             }}
                           >
                             <strong style={{ fontSize: 12 }}>Semester 1</strong>
@@ -3360,6 +3569,7 @@ function App() {
                               const mods = Array.from(new Set(m.map(r => r.module))).sort();
                               setSetupEnrolledModules(mods);
                               setSetupMixableModules([]);
+                              setLockedGroups({});
                             }}
                           >
                             <strong style={{ fontSize: 12 }}>Semester 2</strong>
@@ -3534,8 +3744,23 @@ function App() {
                       </div>
                     </div>
 
-                    <div style={{ marginTop: 24, textAlign: 'center' }}>
+                    <div className="setup-actions-row">
                       <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '10px 18px', fontSize: 13, fontWeight: 600 }}
+                        disabled={setupEnrolledModules.length === 0}
+                        onClick={() => setGroupsModalOpen(true)}
+                      >
+                        <Icons.Lock />
+                        <span>Forced groups &amp; sign-up locks</span>
+                        {activeLockCount > 0 && (
+                          <span className="lock-count-badge">{activeLockCount}</span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
                         className="btn btn-primary"
                         style={{ padding: '10px 24px', fontSize: 13, fontWeight: 600 }}
                         disabled={setupEnrolledModules.length === 0}
@@ -3544,6 +3769,9 @@ function App() {
                         <Icons.Sparkles />
                         <span>Generate conflict-free timetable ({setupEnrolledModules.length} modules)</span>
                       </button>
+                    </div>
+                    <div className="setup-actions-hint">
+                      Stuck in a Practical, Tutorial, or Lecture group you can&apos;t change? Lock it first so your timetable builds around it.
                     </div>
                   </div>
                 )
@@ -3586,6 +3814,17 @@ function App() {
       <EventInspector event={selectedEvent} onClose={() => setSelectedEvent(null)} />
       <FriendsModal share={share} />
       <PortalGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <GroupsSignUpModal
+        open={groupsModalOpen}
+        onClose={() => setGroupsModalOpen(false)}
+        mode={modalMode}
+        semester={modalSemester}
+        units={activeModalUnits}
+        selectedGroups={selectedGroups}
+        lockedGroups={lockedGroups}
+        moduleThemesMap={moduleThemesMap}
+        onApply={handleApplyGroupsModal}
+      />
       <GeneratingOverlay
         show={Boolean(busyLabel)}
         label={busyLabel}

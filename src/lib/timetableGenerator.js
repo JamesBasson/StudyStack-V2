@@ -351,6 +351,36 @@ export function buildDecisionUnits(records, enrolledModules, semester = 'S2', mi
 }
 
 /**
+ * Restricts decision units to user-locked/forced groups when specified.
+ * Matches exact unitKey (e.g. "COS 132_L_L1") or activity-level key ("COS 132_L").
+ *
+ * @param {Array} decisionUnits
+ * @param {Record<string, string>} lockedGroups
+ */
+export function applyLockedGroups(decisionUnits, lockedGroups) {
+  if (!lockedGroups || typeof lockedGroups !== 'object' || Object.keys(lockedGroups).length === 0) {
+    return decisionUnits;
+  }
+
+  return decisionUnits.map((unit) => {
+    const forced =
+      lockedGroups[unit.unitKey] ||
+      lockedGroups[`${unit.module}_${unit.activity}`];
+    if (!forced) return unit;
+
+    const matched = unit.options.find((opt) => opt.group === forced);
+    if (!matched) return unit;
+
+    return {
+      ...unit,
+      isLocked: true,
+      lockedGroup: forced,
+      options: [matched]
+    };
+  });
+}
+
+/**
  * Normalizes user preference string
  * @param {string} pref 
  * @returns {'morning' | 'afternoon' | 'free_day' | 'early_friday'}
@@ -892,7 +922,9 @@ function findPreferenceOverrideAssignment(decisionUnits, normPreference) {
 export function generateTimetable(records, enrolledModules, preferenceMode = 'morning', semester = 'S2', mixableModules = [], maxSolutionsToKeep = 200, timeBudgetMs = null, options = {}) {
   const normPreference = normalizePreference(preferenceMode);
   const overridePreference = Boolean(options?.overridePreference);
-  const decisionUnits = buildDecisionUnits(records, enrolledModules, semester, mixableModules);
+  const lockedGroups = options?.lockedGroups && typeof options.lockedGroups === 'object' ? options.lockedGroups : {};
+  const rawDecisionUnits = buildDecisionUnits(records, enrolledModules, semester, mixableModules);
+  const decisionUnits = applyLockedGroups(rawDecisionUnits, lockedGroups);
 
   if (decisionUnits.length === 0) {
     return {
@@ -1286,6 +1318,7 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
 export default {
   generateTimetable,
   buildDecisionUnits,
+  applyLockedGroups,
   computeSolutionStats,
   doMeetingsOverlap,
   parseTimeRange,

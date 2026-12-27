@@ -170,7 +170,7 @@ export function AuthPage({ onAuthenticated, onBack, onNavigate }) {
     target?.current?.focus();
   }
 
-  // Accepts typed digits, or a pasted "u26080975@tuks.co.za" (e.g. from a password manager).
+  // Accepts typed digits, or a pasted "u12345678@tuks.co.za" (e.g. from a password manager).
   function handleNumberChange(event) {
     const raw = event.target.value.trim().toLowerCase();
     if (raw.includes('@') && !raw.endsWith(`@${STUDENT_EMAIL_DOMAIN}`)) {

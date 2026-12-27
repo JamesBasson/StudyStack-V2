@@ -1,7 +1,5 @@
 import { supabase } from './supabaseClient.js';
 
-export const ADMIN_EMAIL = 'u26080975@tuks.co.za';
-
 const VISITOR_STORAGE_KEY = 'studystack_visitor_id_v1';
 const MAX_ERRORS_PER_LOAD = 15;
 const ERROR_DEDUP_MS = 10000;
@@ -177,6 +175,16 @@ export function installErrorTracking() {
     window.removeEventListener('unhandledrejection', onRejection);
     errorTrackingInstalled = false;
   };
+}
+
+export async function checkIsAdmin() {
+  try {
+    const { data, error } = await supabase.rpc('is_admin');
+    if (error) return false;
+    return Boolean(data);
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchAdminDashboard(days = 30) {

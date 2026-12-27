@@ -3,7 +3,7 @@ import { NavLink } from '../components/NavLink.jsx';
 import { useSeo } from '../lib/useSeo.js';
 import { supabase } from '../lib/supabaseClient.js';
 import {
-  ADMIN_EMAIL,
+  checkIsAdmin,
   deleteErrorLog,
   fetchAdminDashboard,
   updateFeedbackStatus,
@@ -194,11 +194,7 @@ export function AdminPage({ onNavigate }) {
   });
 
   const [authChecking, setAuthChecking] = useState(true);
-  const [ownerEmail, setOwnerEmail] = useState('');
-  const [loginEmail, setLoginEmail] = useState(ADMIN_EMAIL);
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginBusy, setLoginBusy] = useState(false);
-  const [loginError, setLoginError] = useState('');
+  const [isAuthorized, setIsAuthorized] = useState(false);
 
   const [rangeDays, setRangeDays] = useState(30);
   const [tab, setTab] = useState('overview'); // 'overview' | 'errors' | 'feedback'
@@ -212,21 +208,25 @@ export function AdminPage({ onNavigate }) {
   const [feedbackFilter, setFeedbackFilter] = useState('all');
   const [actionMsg, setActionMsg] = useState('');
 
-  const isAuthorized = ownerEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-
   useEffect(() => {
     let live = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!live) return;
-      setOwnerEmail(data?.session?.user?.email || '');
-      setAuthChecking(false);
-    }).catch(() => {
-      if (live) setAuthChecking(false);
-    });
+    const verify = async () => {
+      try {
+        const ok = await checkIsAdmin();
+        if (live) setIsAuthorized(ok);
+      } finally {
+        if (live) setAuthChecking(false);
+      }
+    };
+    verify();
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!live) return;
-      setOwnerEmail(nextSession?.user?.email || '');
+      if (!nextSession) {
+        setIsAuthorized(false);
+        return;
+      }
+      verify();
     });
 
     return () => {
@@ -250,37 +250,22 @@ export function AdminPage({ onNavigate }) {
   }, [rangeDays]);
 
   useEffect(() => {
+    if (!authChecking && !isAuthorized) {
+      onNavigate('landing');
+    }
+  }, [authChecking, isAuthorized, onNavigate]);
+
+  useEffect(() => {
     if (isAuthorized) {
       loadData(rangeDays);
     }
   }, [isAuthorized, rangeDays, loadData]);
 
-  const handleAdminSignIn = async (e) => {
-    e.preventDefault();
-    setLoginError('');
-    setLoginBusy(true);
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: loginEmail.trim().toLowerCase(),
-        password: loginPassword,
-      });
-      if (error) {
-        setLoginError(error.message || 'Sign-in failed.');
-        return;
-      }
-      setOwnerEmail(data?.session?.user?.email || '');
-      setLoginPassword('');
-    } catch (err) {
-      setLoginError(err?.message || 'Sign-in failed.');
-    } finally {
-      setLoginBusy(false);
-    }
-  };
-
   const handleSignOut = async () => {
     await supabase.auth.signOut();
-    setOwnerEmail('');
+    setIsAuthorized(false);
     setDashboard(null);
+    onNavigate('landing');
   };
 
   const handleStatusChange = async (id, nextStatus) => {
@@ -957,7 +942,7 @@ export function AdminPage({ onNavigate }) {
           <NavLink view="generator" onNavigate={onNavigate} className="adm-ghost-btn">
             Generator
           </NavLink>
-          {ownerEmail && (
+          {isAuthorized && (
             <button type="button" className="adm-ghost-btn" onClick={handleSignOut}>
               Sign out
             </button>
@@ -965,62 +950,7 @@ export function AdminPage({ onNavigate }) {
         </div>
       </header>
 
-      {authChecking ? (
-        <main className="adm-auth-shell">
-          <div className="adm-auth-card">
-            <p style={{ margin: 0 }}>Checking session…</p>
-          </div>
-        </main>
-      ) : !ownerEmail ? (
-        <main className="adm-auth-shell">
-          <div className="adm-auth-card">
-            <h1>Owner sign-in</h1>
-            <p>
-              Sign in with your owner Supabase account to view live StudyStack usage, errors, and student feedback.
-            </p>
-            <form onSubmit={handleAdminSignIn}>
-              <div className="adm-field">
-                <label htmlFor="adm-email">Email</label>
-                <input
-                  id="adm-email"
-                  type="email"
-                  className="adm-input"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="adm-field">
-                <label htmlFor="adm-password">Password</label>
-                <input
-                  id="adm-password"
-                  type="password"
-                  className="adm-input"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  required
-                />
-              </div>
-              {loginError && <div className="adm-alert">{loginError}</div>}
-              <button type="submit" className="adm-primary-btn" disabled={loginBusy}>
-                {loginBusy ? 'Signing in…' : 'Open dashboard'}
-              </button>
-            </form>
-          </div>
-        </main>
-      ) : !isAuthorized ? (
-        <main className="adm-auth-shell">
-          <div className="adm-auth-card">
-            <h1>Access restricted</h1>
-            <p>
-              You are signed in as <strong>{ownerEmail}</strong>. Only the StudyStack owner account can view analytics.
-            </p>
-            <button type="button" className="adm-primary-btn" onClick={handleSignOut}>
-              Sign out &amp; switch account
-            </button>
-          </div>
-        </main>
-      ) : (
+      {authChecking || !isAuthorized ? null : (
         <main className="adm-main">
           <div className="adm-header-row">
             <div>
@@ -1059,7 +989,7 @@ export function AdminPage({ onNavigate }) {
             <div className="adm-setup-note">
               <strong>Could not load analytics:</strong> {loadError}
               <br />
-              Make sure you have run the analytics SQL snippet in your Supabase SQL Editor and created an Auth user for <code>{ADMIN_EMAIL}</code>.
+              Make sure you have run the analytics SQL snippet in your Supabase SQL Editor.
             </div>
           ) : (
             <>

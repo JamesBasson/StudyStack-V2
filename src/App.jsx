@@ -11,7 +11,7 @@ import { LegalPage } from './pages/LegalPage.jsx';
 import { GuidePage } from './pages/GuidePage.jsx';
 import { FeedbackPage } from './pages/FeedbackPage.jsx';
 import { AdminPage } from './pages/AdminPage.jsx';
-import { installErrorTracking, trackError, trackEvent } from './lib/analytics.js';
+import { checkIsAdmin, installErrorTracking, trackError, trackEvent } from './lib/analytics.js';
 import { clearAuthLanding, getAuthLanding, getSession, onSessionChange, signOut } from './lib/auth.js';
 import {
   clearLocalTimetable,
@@ -89,6 +89,42 @@ function App() {
     };
     trackEvent('page_view', { view: currentView }, { path: viewPaths[currentView] || '/' });
   }, [currentView]);
+
+  const [isOwner, setIsOwner] = useState(false);
+  const [ownerChecked, setOwnerChecked] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    if (!authReady) return undefined;
+    if (!session?.email) {
+      setIsOwner(false);
+      setOwnerChecked(true);
+      return undefined;
+    }
+    setOwnerChecked(false);
+    checkIsAdmin()
+      .then((ok) => {
+        if (live) {
+          setIsOwner(ok);
+          setOwnerChecked(true);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setIsOwner(false);
+          setOwnerChecked(true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [authReady, session?.email]);
+
+  useEffect(() => {
+    if (currentView === 'admin' && authReady && ownerChecked && !isOwner) {
+      navigateTo('landing');
+    }
+  }, [currentView, authReady, ownerChecked, isOwner, navigateTo]);
 
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'grid'
   const [uploadState, setUploadState] = useState('idle'); // 'idle' | 'processing' | 'done'
@@ -831,6 +867,7 @@ function App() {
     return <FeedbackPage session={session} onNavigate={navigateTo} />;
   }
   if (currentView === 'admin') {
+    if (!authReady || !ownerChecked || !isOwner) return null;
     return <AdminPage onNavigate={navigateTo} />;
   }
   if (currentView === 'terms' || currentView === 'privacy') {
@@ -2649,6 +2686,23 @@ function App() {
                   )}
 
                   <div className="menu-section">
+                    {isOwner && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item-btn"
+                        onClick={() => { setMenuOpen(false); navigateTo('admin'); }}
+                      >
+                        <span className="menu-item-left">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <line x1="18" y1="20" x2="18" y2="10"></line>
+                            <line x1="12" y1="20" x2="12" y2="4"></line>
+                            <line x1="6" y1="20" x2="6" y2="14"></line>
+                          </svg>
+                          <span>Analytics dashboard</span>
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"

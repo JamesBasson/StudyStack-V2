@@ -474,9 +474,33 @@ export function ClassListView({
           color: var(--text-primary);
           line-height: 1.2;
         }
-        .clv-time-dur {
-          font-size: 11px;
+        .clv-time-end {
+          font-size: 11.5px;
           color: var(--text-muted);
+          line-height: 1.2;
+        }
+        .clv-right-col {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-shrink: 0;
+        }
+        .clv-dur-tag {
+          font-family: var(--font-mono);
+          font-size: 11.5px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          color: var(--text-secondary);
+          background: var(--bg-subtle);
+          border: 1px solid var(--border-color);
+          padding: 4px 8px;
+          border-radius: 7px;
+          white-space: nowrap;
+        }
+        .clv-dur-tag.is-long {
+          color: #1d4ed8;
+          background: #eff6ff;
+          border-color: #bfdbfe;
         }
 
         .clv-main-col {
@@ -710,6 +734,12 @@ export function ClassListView({
             min-height: 62px;
           }
           .clv-time-start { font-size: 13.5px; }
+          .clv-time-end { font-size: 11px; }
+          .clv-right-col { gap: 6px; }
+          .clv-dur-tag {
+            font-size: 11px;
+            padding: 3px 6px;
+          }
           .clv-module-title { font-size: 15.5px; }
           .clv-row-sub {
             white-space: normal;
@@ -850,6 +880,7 @@ export function ClassListView({
                         <div key={row.key} className="clv-gap">
                           <div className="clv-gap-time">
                             <span className="clv-gap-start">{formatClock(row.startMin)}</span>
+                            <span className="clv-time-end">{formatClock(row.endMin)}</span>
                           </div>
                           <div className="clv-gap-main">
                             <span className="clv-gap-icon" aria-hidden="true">
@@ -888,9 +919,7 @@ export function ClassListView({
                         >
                           <div className="clv-time-col">
                             <span className="clv-time-start">{formatClock(ev.startMin)}</span>
-                            {ev.durationMin >= 90 && (
-                              <span className="clv-time-dur">{formatDuration(ev.durationMin)}</span>
-                            )}
+                            <span className="clv-time-end">{formatClock(ev.endMin)}</span>
                           </div>
 
                           <div className="clv-main-col">
@@ -913,9 +942,14 @@ export function ClassListView({
                             </div>
                           </div>
 
-                          <span className="clv-chevron" aria-hidden="true">
-                            <Icons.ChevronDown />
-                          </span>
+                          <div className="clv-right-col">
+                            <span className={`clv-dur-tag${ev.durationMin >= 90 ? ' is-long' : ''}`}>
+                              {formatDuration(ev.durationMin)}
+                            </span>
+                            <span className="clv-chevron" aria-hidden="true">
+                              <Icons.ChevronDown />
+                            </span>
+                          </div>
                         </button>
 
                         {isOpen && (

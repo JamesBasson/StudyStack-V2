@@ -102,6 +102,7 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
   const [clashNotice, setClashNotice] = useState(null); // { title, message } | null
+  const [clashDetailsOpen, setClashDetailsOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false); // saved timetable has been loaded (or there was none)
 
   const fileInputRef = useRef(null);
@@ -338,18 +339,6 @@ function App() {
       mixableModules,
       shouldOverride ? `Trying ${PREF_LABELS[newPref] || newPref} anyway…` : 'Updating timetable…',
       { overridePreference: shouldOverride }
-    );
-  };
-
-  const handleOverridePreference = (newPref) => {
-    if (!selectedSemester || !records.length) return;
-    runSolver(
-      enrolledModules,
-      selectedSemester,
-      newPref,
-      mixableModules,
-      `Trying ${PREF_LABELS[newPref] || newPref} anyway…`,
-      { overridePreference: true }
     );
   };
 
@@ -1888,7 +1877,7 @@ function App() {
 
         .clash-warning-box {
           margin: 14px 20px 0;
-          padding: 14px 18px;
+          padding: 10px 14px;
           background: #fffbeb;
           border: 1px solid #fde68a;
           border-radius: 10px;
@@ -1899,28 +1888,32 @@ function App() {
           gap: 8px;
         }
 
-        .clash-warning-box strong {
-          display: block;
-          margin-bottom: 2px;
+        .clash-bar-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px 12px;
         }
 
-        .clash-override-row {
+        .clash-bar-summary {
           display: flex;
-          flex-wrap: wrap;
           align-items: center;
           gap: 7px;
-          margin-top: 2px;
+          color: #92400e;
+          font-size: 13px;
+          line-height: 1.35;
         }
 
-        .clash-override-label {
-          font-size: 12.5px;
-          font-weight: 600;
-          color: #92400e;
-          margin-right: 2px;
+        .clash-bar-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
         }
 
         .clash-override-btn {
-          padding: 5px 10px;
+          padding: 4px 10px;
           border-radius: 7px;
           border: 1px solid #fcd34d;
           background: #ffffff;
@@ -1929,18 +1922,13 @@ function App() {
           font-size: 12px;
           font-weight: 600;
           cursor: pointer;
+          white-space: nowrap;
           transition: background 0.12s ease, border-color 0.12s ease;
         }
 
         .clash-override-btn:hover {
           background: #fef3c7;
           border-color: #f59e0b;
-        }
-
-        .clash-override-btn.active {
-          background: #0d3460;
-          border-color: #0d3460;
-          color: #ffffff;
         }
 
         .clash-override-btn.primary {
@@ -1954,12 +1942,19 @@ function App() {
           border-color: #92400e;
         }
 
+        .clash-details-list {
+          border-top: 1px solid #fde68a;
+          padding-top: 8px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
         .clash-item-bullet {
           font-family: var(--font-mono);
-          font-size: 12px;
-          margin-left: 18px;
-          margin-top: 2px;
+          font-size: 11.5px;
           color: #92400e;
+          line-height: 1.45;
         }
 
         /* Timetable Schedule Grid */
@@ -2945,53 +2940,51 @@ function App() {
 
             {records.length > 0 && selectedSemester && generatorResult?.hasClashes && (
               <div className="clash-warning-box" role="status">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, color: '#92400e', fontSize: 13.5 }}>
-                  <Icons.AlertCircle />
-                  <span>
-                    {generatorResult.clashOverride
-                      ? `Override active: ${PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference}`
-                      : "Clashes found — don't worry, this happens to many students"}
-                  </span>
-                </div>
-                <span style={{ lineHeight: 1.45 }}>
-                  {generatorResult.clashOverride
-                    ? generatorResult.clashCount > generatorResult.minClashCount
-                      ? `Showing your ${PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} preference even though it has ${generatorResult.clashCount} ${generatorResult.clashCount === 1 ? 'clash' : 'clashes'} (the minimum possible is ${generatorResult.minClashCount}).`
-                      : `Showing your ${PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} preference — it also matches the fewest possible clashes (${generatorResult.clashCount}).`
-                    : `Every possible timetable across your ${enrolledModules.length} modules has at least ${generatorResult.clashCount} ${generatorResult.clashCount === 1 ? 'clash' : 'clashes'}${generatorResult.totalClashMinutes ? ` (${generatorResult.totalClashMinutes} min overlap)` : ''}, so we automatically generated the least-clashful option for you.`}
-                </span>
-                <div className="clash-override-row">
-                  <span className="clash-override-label">
-                    {generatorResult.clashOverride ? 'Try another style:' : 'Override & aim for:'}
-                  </span>
-                  {generatorResult.clashOverride && (
-                    <button
-                      type="button"
-                      className="clash-override-btn primary"
-                      onClick={handleUseLeastClashes}
-                    >
-                      Back to fewest clashes
-                    </button>
-                  )}
-                  {['morning', 'afternoon', 'free_day', 'early_friday'].map((prefKey) => {
-                    const isActiveOverride = generatorResult.clashOverride && generatorResult.requestedPreference === prefKey;
-                    return (
+                <div className="clash-bar-row">
+                  <div className="clash-bar-summary">
+                    <Icons.AlertCircle />
+                    <span>
+                      {generatorResult.clashOverride ? (
+                        <>
+                          <strong>{PREF_LABELS[generatorResult.requestedPreference] || generatorResult.requestedPreference} override</strong>
+                          {' · '}
+                          {generatorResult.clashCount} {generatorResult.clashCount === 1 ? 'clash' : 'clashes'}
+                          {generatorResult.clashCount > generatorResult.minClashCount
+                            ? ` (min ${generatorResult.minClashCount})`
+                            : ' (lowest possible)'}
+                        </>
+                      ) : (
+                        <>
+                          <strong>{generatorResult.clashCount} {generatorResult.clashCount === 1 ? 'clash' : 'clashes'}</strong>
+                          {' · fewest possible — pick another style to override'}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <div className="clash-bar-actions">
+                    {generatorResult.clashOverride && (
                       <button
-                        key={prefKey}
                         type="button"
-                        className={`clash-override-btn ${isActiveOverride ? 'active' : ''}`}
-                        onClick={() => handleOverridePreference(prefKey)}
+                        className="clash-override-btn primary"
+                        onClick={handleUseLeastClashes}
                       >
-                        {isActiveOverride ? `${PREF_LABELS[prefKey]} (active)` : `Try ${PREF_LABELS[prefKey]}`}
+                        Fewest clashes
                       </button>
-                    );
-                  })}
+                    )}
+                    {generatorResult.uniqueClashMessages?.length > 0 && (
+                      <button
+                        type="button"
+                        className="clash-override-btn"
+                        aria-expanded={clashDetailsOpen}
+                        onClick={() => setClashDetailsOpen((open) => !open)}
+                      >
+                        {clashDetailsOpen ? 'Hide details' : 'Show details'}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {generatorResult.uniqueClashMessages?.length > 0 && (
-                  <div style={{ marginTop: 2 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginBottom: 2 }}>
-                      Overlapping sessions:
-                    </div>
+                {clashDetailsOpen && generatorResult.uniqueClashMessages?.length > 0 && (
+                  <div className="clash-details-list">
                     {generatorResult.uniqueClashMessages.map((msg, i) => (
                       <div key={i} className="clash-item-bullet">• {msg}</div>
                     ))}

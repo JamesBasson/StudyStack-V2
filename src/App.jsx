@@ -1496,6 +1496,14 @@ function App() {
           box-shadow: 0 1px 2px rgba(13, 27, 46, 0.08);
         }
 
+        .mobile-doc-bar {
+          display: none;
+        }
+
+        .mobile-upload-alert {
+          display: none;
+        }
+
         /* Slim conditional notice bar (only when filtered or clashing) */
         .focus-notice-bar {
           margin: 12px 20px 0;
@@ -2608,6 +2616,36 @@ function App() {
           .timetable-container { padding: 12px; -webkit-overflow-scrolling: touch; }
           .setup-workflow-card { padding: 20px 16px; margin: 12px; }
           .clash-warning-box { margin: 12px 12px 0; }
+          .mobile-doc-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin: 12px 12px 0;
+            padding: 9px 12px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+          }
+          .mobile-doc-info {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
+            color: var(--text-secondary);
+            font-family: var(--font-mono);
+            font-size: 12px;
+            font-weight: 600;
+          }
+          .mobile-doc-info span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .mobile-upload-alert {
+            display: flex;
+            margin: 10px 12px 0;
+          }
 
           /* 16px stops iOS Safari zooming the page when a field gets focus. */
           .group-select { font-size: 16px; min-height: 40px; }
@@ -2872,6 +2910,25 @@ function App() {
                         <span className="menu-item-meta">A4</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item-btn"
+                      onClick={() => {
+                        setUploadError('');
+                        setMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      <span className="menu-item-left">
+                        <Icons.Upload />
+                        <span>{selectedFileName ? 'Replace PDF' : 'Upload PDF'}</span>
+                      </span>
+                      <span className="menu-item-meta">
+                        {selectedFileName ? 'PDF' : 'UP_MOD_XLS'}
+                      </span>
+                    </button>
                   </div>
 
                   {records.length > 0 && selectedSemester && (
@@ -3361,6 +3418,33 @@ function App() {
 
           {/* Main Canvas — starts straight with your classes, no heavy toolbar */}
           <main className="main-canvas">
+            {records.length > 0 && selectedSemester && (
+              <div className="mobile-doc-bar">
+                <div className="mobile-doc-info" title={selectedFileName || 'Uploaded PDF'}>
+                  <Icons.FileText />
+                  <span>{selectedFileName || 'UP timetable PDF'}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setUploadError('');
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <Icons.Upload />
+                  <span>Replace PDF</span>
+                </button>
+              </div>
+            )}
+
+            {records.length > 0 && selectedSemester && uploadError && (
+              <div className="alert-error mobile-upload-alert" role="alert">
+                <Icons.AlertCircle />
+                <span>{uploadError}</span>
+              </div>
+            )}
+
             {records.length > 0 && selectedSemester && selectedModuleFilter !== 'ALL' && activeTab === 'grid' && (
               <div className="focus-notice-bar">
                 <span>Filtered to <strong>{selectedModuleFilter}</strong></span>

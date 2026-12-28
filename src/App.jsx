@@ -2618,9 +2618,10 @@ function App() {
           .clash-warning-box { margin: 12px 12px 0; }
           .mobile-doc-bar {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 10px;
+            gap: 8px 10px;
             margin: 12px 12px 0;
             padding: 9px 12px;
             background: var(--bg-surface);
@@ -2631,6 +2632,7 @@ function App() {
             display: flex;
             align-items: center;
             gap: 7px;
+            flex: 1 1 140px;
             min-width: 0;
             color: var(--text-secondary);
             font-family: var(--font-mono);
@@ -2705,6 +2707,68 @@ function App() {
           cursor: pointer;
         }
         .guide-link:hover { text-decoration: underline; }
+
+        .guide-pill-btn {
+          width: 100%;
+          margin-top: 9px;
+          padding: 8px 11px;
+          border-radius: 9px;
+          border: 1px solid #bfdbfe;
+          background: #eff6ff;
+          color: #0d3460;
+          font-family: var(--font-sans);
+          font-size: 12.5px;
+          font-weight: 600;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          transition: background 0.12s ease, border-color 0.12s ease;
+        }
+        .guide-pill-btn:hover {
+          background: #dbeafe;
+          border-color: #93c5fd;
+        }
+        .guide-pill-btn.inline {
+          width: auto;
+          margin-top: 0;
+          padding: 10px 16px;
+          font-size: 13.5px;
+        }
+        .guide-compact-btn {
+          border-color: #bfdbfe;
+          background: #eff6ff;
+          color: #0d3460;
+        }
+        .guide-compact-btn:hover {
+          background: #dbeafe;
+          border-color: #93c5fd;
+        }
+        .mobile-doc-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        .error-guide-btn {
+          margin-top: 6px;
+          background: #ffffff;
+          border: 1px solid #fca5a5;
+          color: #991b1b;
+          border-radius: 7px;
+          padding: 4px 10px;
+          font-family: var(--font-sans);
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+        }
+        .error-guide-btn:hover {
+          background: #fef2f2;
+        }
       `}</style>
 
       {/* Top Utility Header — calm single row, zero horizontal scrolling */}
@@ -2929,6 +2993,22 @@ function App() {
                         {selectedFileName ? 'PDF' : 'UP_MOD_XLS'}
                       </span>
                     </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item-btn"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setGuideOpen(true);
+                      }}
+                    >
+                      <span className="menu-item-left">
+                        <Icons.HelpCircle />
+                        <span>How to get PDF</span>
+                      </span>
+                      <span className="menu-item-meta">Guide</span>
+                    </button>
                   </div>
 
                   {records.length > 0 && selectedSemester && (
@@ -3099,15 +3179,25 @@ function App() {
               </div>
 
               {selectedFileName ? (
-                <div className="sidebar-file-compact">
-                  <div className="sidebar-file-info">
-                    <div className="file-status-name">{selectedFileName}</div>
-                    <div className="file-status-count">
-                      <Icons.FileText />
-                      <span>{records.length} schedule entries</span>
+                <>
+                  <div className="sidebar-file-compact">
+                    <div className="sidebar-file-info">
+                      <div className="file-status-name">{selectedFileName}</div>
+                      <div className="file-status-count">
+                        <Icons.FileText />
+                        <span>{records.length} schedule entries</span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                  <button
+                    type="button"
+                    className="guide-pill-btn"
+                    onClick={() => setGuideOpen(true)}
+                  >
+                    <Icons.HelpCircle />
+                    <span>How to get your UP_MOD_XLS PDF</span>
+                  </button>
+                </>
               ) : (
                 <>
                   <div
@@ -3137,8 +3227,9 @@ function App() {
                     </div>
                     <div className="dropzone-hint">UP_MOD_XLS*.pdf</div>
                   </div>
-                  <button type="button" className="guide-link" onClick={() => setGuideOpen(true)}>
-                    Where do I get this file?
+                  <button type="button" className="guide-pill-btn" onClick={() => setGuideOpen(true)}>
+                    <Icons.HelpCircle />
+                    <span>How to get your UP_MOD_XLS PDF</span>
                   </button>
                 </>
               )}
@@ -3146,7 +3237,13 @@ function App() {
               {uploadError && (
                 <div className="alert-error">
                   <Icons.AlertCircle />
-                  <span>{uploadError}</span>
+                  <div>
+                    <div>{uploadError}</div>
+                    <button type="button" className="error-guide-btn" onClick={() => setGuideOpen(true)}>
+                      <Icons.HelpCircle />
+                      <span>Open PDF download guide</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -3424,24 +3521,41 @@ function App() {
                   <Icons.FileText />
                   <span>{selectedFileName || 'UP timetable PDF'}</span>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setUploadError('');
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <Icons.Upload />
-                  <span>Replace PDF</span>
-                </button>
+                <div className="mobile-doc-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm guide-compact-btn"
+                    title="How to get your UP_MOD_XLS PDF"
+                    onClick={() => setGuideOpen(true)}
+                  >
+                    <Icons.HelpCircle />
+                    <span>PDF guide</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setUploadError('');
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <Icons.Upload />
+                    <span>Replace PDF</span>
+                  </button>
+                </div>
               </div>
             )}
 
             {records.length > 0 && selectedSemester && uploadError && (
               <div className="alert-error mobile-upload-alert" role="alert">
                 <Icons.AlertCircle />
-                <span>{uploadError}</span>
+                <div>
+                  <div>{uploadError}</div>
+                  <button type="button" className="error-guide-btn" onClick={() => setGuideOpen(true)}>
+                    <Icons.HelpCircle />
+                    <span>Open PDF download guide</span>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -3872,23 +3986,37 @@ function App() {
                   <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 440, margin: '0 auto 22px', lineHeight: 1.6 }}>
                     Upload your official University of Pretoria module timetable PDF (<code style={{ fontFamily: 'var(--font-mono)', background: 'var(--bg-subtle)', padding: '2px 6px', borderRadius: 5, fontSize: 12.5 }}>UP_MOD_XLS*.pdf</code>) to automatically resolve clashes and generate your schedule.
                   </div>
-                  <button
-                    className="btn btn-primary"
-                    style={{ padding: '11px 24px', fontSize: 14, fontWeight: 600 }}
-                    onClick={() => { setUploadError(''); fileInputRef.current?.click(); }}
-                  >
-                    <Icons.Upload />
-                    <span>Select UP module PDF</span>
-                  </button>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '11px 24px', fontSize: 14, fontWeight: 600 }}
+                      onClick={() => { setUploadError(''); fileInputRef.current?.click(); }}
+                    >
+                      <Icons.Upload />
+                      <span>Select UP module PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="guide-pill-btn inline"
+                      onClick={() => setGuideOpen(true)}
+                    >
+                      <Icons.HelpCircle />
+                      <span>How to get your PDF</span>
+                    </button>
+                  </div>
                   {uploadError && (
                     <div className="alert-error" style={{ marginTop: 16, maxWidth: 420, textAlign: 'left' }}>
                       <Icons.AlertCircle />
-                      <span>{uploadError}</span>
+                      <div>
+                        <div>{uploadError}</div>
+                        <button type="button" className="error-guide-btn" onClick={() => setGuideOpen(true)}>
+                          <Icons.HelpCircle />
+                          <span>Open PDF download guide</span>
+                        </button>
+                      </div>
                     </div>
                   )}
-                  <button type="button" className="guide-link" onClick={() => setGuideOpen(true)}>
-                    Where do I get this file?
-                  </button>
                 </div>
               )}
             </div>

@@ -1869,7 +1869,24 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
             <span className="step-num">01</span>
             <h3 className="step-heading">Export from the UP Portal</h3>
             <p className="step-text">
-              Download your official module timetable PDF from Student Centre (filename starts with <code>UP_MOD_XLS</code>).
+              Download your official module timetable PDF from Student Centre (filename starts with <code>UP_MOD_XLS</code>).{' '}
+              <button
+                type="button"
+                onClick={() => setShowPortalGuide(true)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  font: 'inherit',
+                  fontWeight: 600,
+                  color: '#1d5cd1',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '2px',
+                }}
+              >
+                See how to get this PDF →
+              </button>
             </p>
           </div>
 

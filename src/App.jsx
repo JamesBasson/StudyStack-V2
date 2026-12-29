@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Analytics } from '@vercel/analytics/react';
 import { buildDecisionUnits, generateTimetable, isMatchingSemester, parseTimeRange } from './lib/timetableGenerator.js';
 import { exportTimetablePdf } from './lib/timetablePdf.js';
 import { parsePdf } from './lib/pdfParser.js';
@@ -4319,6 +4320,12 @@ createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <AppErrorBoundary>
       <App />
+      <Analytics
+        beforeSend={(event) => {
+          if (event?.url && event.url.includes('/admin')) return null;
+          return event;
+        }}
+      />
     </AppErrorBoundary>
   </React.StrictMode>
 );

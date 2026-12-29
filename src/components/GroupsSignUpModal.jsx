@@ -387,35 +387,6 @@ export function GroupsSignUpModal({
           gap: 18px;
         }
 
-        .gsum-cheeky-banner {
-          display: flex;
-          gap: 11px;
-          align-items: flex-start;
-          padding: 11px 14px;
-          border-radius: 12px;
-          background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
-          border: 1px solid #fcd34d;
-          color: #78350f;
-        }
-        .gsum-cheeky-emoji {
-          font-size: 17px;
-          line-height: 1.2;
-          flex-shrink: 0;
-          margin-top: 1px;
-        }
-        .gsum-cheeky-title {
-          font-size: 13px;
-          font-weight: 700;
-          color: #92400e;
-          margin: 0 0 2px;
-        }
-        .gsum-cheeky-text {
-          font-size: 12.5px;
-          line-height: 1.45;
-          margin: 0;
-          color: #78350f;
-        }
-
         .gsum-section-head {
           display: flex;
           align-items: center;
@@ -746,19 +717,6 @@ export function GroupsSignUpModal({
         </div>
 
         <div className="gsum-body">
-          <div className="gsum-cheeky-banner" role="note">
-            <span className="gsum-cheeky-emoji" aria-hidden="true">🤫</span>
-            <div>
-              <p className="gsum-cheeky-title">
-                Psst — the first few weeks of lectures don&apos;t really matter anyway
-              </p>
-              <p className="gsum-cheeky-text">
-                Nobody checks attendance in Week 1, and every group covers the same slides. Mostly worry about{' '}
-                <strong>Practicals</strong> and <strong>Tutorials</strong> — only pick a <strong>Lecture</strong> below if the portal genuinely won&apos;t let you move.
-              </p>
-            </div>
-          </div>
-
           {mode === 'timetable' && moduleGroups.length > 0 && (
             <section>
               <div className="gsum-section-head">

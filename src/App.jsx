@@ -1272,8 +1272,8 @@ function App() {
 
         .signin-callout {
           position: absolute;
-          top: calc(100% + 4px);
-          right: -6px;
+          top: calc(100% + 2px);
+          right: 50%;
           display: flex;
           align-items: flex-start;
           gap: 2px;
@@ -1293,7 +1293,7 @@ function App() {
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          margin-top: 20px;
+          margin-top: 22px;
           padding: 6px 10px 6px 11px;
           border-radius: 10px;
           background: #eff6ff;
@@ -1329,11 +1329,12 @@ function App() {
         }
         .signin-callout-arrow {
           width: 44px;
-          height: 36px;
-          margin-left: -4px;
-          margin-top: -2px;
+          height: 37px;
+          margin-left: -2px;
+          margin-top: 0;
           flex-shrink: 0;
           pointer-events: none;
+          overflow: visible;
           color: #1d5cd1;
         }
         @media (max-width: 640px) {
@@ -1347,25 +1348,26 @@ function App() {
             display: none;
           }
           .signin-callout {
-            right: -34px;
-            top: calc(100% + 4px);
+            right: 50%;
+            top: calc(100% + 2px);
           }
           .signin-callout-bubble {
             font-size: 11px;
             padding: 5px 8px 5px 9px;
-            margin-top: 16px;
+            margin-top: 18px;
           }
           .signin-callout-arrow {
             width: 34px;
-            height: 28px;
+            height: 29px;
           }
         }
         @media (max-width: 420px) {
           .header-home-link {
             display: none;
           }
-          .signin-callout {
-            right: -46px;
+          .signin-callout-bubble {
+            max-width: 58vw;
+            white-space: normal;
           }
         }
 
@@ -3247,19 +3249,19 @@ function App() {
                   </div>
                   <svg
                     className="signin-callout-arrow"
-                    viewBox="0 0 54 44"
+                    viewBox="0 0 50 42"
                     fill="none"
                     aria-hidden="true"
                   >
                     <path
-                      d="M4 34 C16 38, 32 34, 34 22 C35 15, 29 12, 26 17 C23 22, 31 26, 39 18 C43 14, 46 9, 46 4"
+                      d="M2 31 C12 36, 26 35, 29 24 C31 17, 25 13, 21 18 C17 23, 24 28, 35 23 C43 19, 48 12, 49 3"
                       stroke="currentColor"
                       strokeWidth="2.8"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                     <path
-                      d="M39 9 L46 3 L51 11"
+                      d="M42 10 L49 2 L54 11"
                       stroke="currentColor"
                       strokeWidth="2.8"
                       strokeLinecap="round"

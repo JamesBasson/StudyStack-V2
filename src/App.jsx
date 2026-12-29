@@ -1296,9 +1296,9 @@ function App() {
           margin-top: 20px;
           padding: 6px 10px 6px 11px;
           border-radius: 10px;
-          background: #fffbeb;
-          border: 1.5px solid #f59e0b;
-          color: #78350f;
+          background: #eff6ff;
+          border: 1.5px solid #1d5cd1;
+          color: #0d3460;
           font-family: var(--font-sans);
           font-size: 12px;
           font-weight: 700;
@@ -1309,13 +1309,13 @@ function App() {
           transition: background 0.15s ease, border-color 0.15s ease;
         }
         .signin-callout-bubble:hover {
-          background: #fef3c7;
-          border-color: #d97706;
+          background: #dbeafe;
+          border-color: #0d3460;
         }
         .signin-callout-close {
           background: transparent;
           border: none;
-          color: #92400e;
+          color: #1d5cd1;
           cursor: pointer;
           padding: 0 2px;
           font-size: 14px;
@@ -1334,7 +1334,7 @@ function App() {
           margin-top: -2px;
           flex-shrink: 0;
           pointer-events: none;
-          color: #d97706;
+          color: #1d5cd1;
         }
         @media (max-width: 640px) {
           .header-signin-btn {

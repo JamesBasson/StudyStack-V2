@@ -595,21 +595,22 @@ function computeCoreStats(currentMeetings) {
  * skip the whole subtree instead of enumerating it leaf by leaf.
  * Returns <0 if `a` should rank before `b` (a is better).
  */
+function getFreeDayScore(sol) {
+  if (sol.freeDays.includes('Friday')) return 100;
+  if (sol.freeDays.includes('Monday')) return 90;
+  if (sol.freeDays.length > 0) return 80;
+  if (sol.lightestDay === 'Friday') return 50;
+  if (sol.lightestDay === 'Monday') return 40;
+  if (sol.lightestDay === 'Wednesday') return 30;
+  return 20;
+}
+
 function compareCoreStats(a, b, normPreference) {
   if (normPreference === 'free_day') {
     if (b.freeDaysCount !== a.freeDaysCount) return b.freeDaysCount - a.freeDaysCount;
     if (a.lightestDaySessions !== b.lightestDaySessions) return a.lightestDaySessions - b.lightestDaySessions;
 
-    const dayScore = (sol) => {
-      if (sol.freeDays.includes('Friday')) return 100;
-      if (sol.freeDays.includes('Monday')) return 90;
-      if (sol.freeDays.length > 0) return 80;
-      if (sol.lightestDay === 'Friday') return 50;
-      if (sol.lightestDay === 'Monday') return 40;
-      if (sol.lightestDay === 'Wednesday') return 30;
-      return 20;
-    };
-    const scoreDiff = dayScore(b) - dayScore(a);
+    const scoreDiff = getFreeDayScore(b) - getFreeDayScore(a);
     if (scoreDiff !== 0) return scoreDiff;
 
     return a.avgStartMinutes - b.avgStartMinutes;
@@ -1020,12 +1021,15 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
   const searchStartTime = performance.now();
 
   // Pre-calculate per-option metadata once to avoid heavy allocations during search
+  const DAY_INDEX = { Monday: 0, Tuesday: 1, Wednesday: 2, Thursday: 3, Friday: 4 };
   for (const unit of decisionUnits) {
     for (const opt of unit.options) {
-      const daySet = new Set(opt.meetings.map(m => m.day));
-      opt._days = Array.from(daySet);
-      opt._touchesFriday = daySet.has('Friday') ? 1 : 0;
-      opt._touchesMonday = daySet.has('Monday') ? 1 : 0;
+      const dayCounts = [0, 0, 0, 0, 0];
+      for (let i = 0; i < opt.meetings.length; i++) {
+        const idx = DAY_INDEX[opt.meetings[i].day];
+        if (idx !== undefined) dayCounts[idx]++;
+      }
+      opt._dayCounts = dayCounts;
       const totalStart = opt.meetings.reduce((s, m) => s + m.startMinutes, 0);
       opt._avgStart = opt.meetings.length ? totalStart / opt.meetings.length : 0;
     }
@@ -1037,12 +1041,65 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
     .map(unit => {
       if (usesDynamicOrdering) return unit;
       const options = [...unit.options].sort(
-        (a, b) => scoreOptionForOrdering(a, []) - scoreOptionForOrdering(b, [])
+        (a, b) => scoreOptionForOrdering(a, 0) - scoreOptionForOrdering(b, 0)
       );
       return { ...unit, options };
     });
 
-  function scoreOptionForOrdering(option, currentMeetings) {
+  // Suffix minimums: remainingMinMeetings[i][d] is the smallest total number
+  // of meetings that units i..n-1 MUST place on weekday d (0=Mon..4=Fri).
+  // Used for exact, provably admissible free_day branch-and-bound pruning and
+  // for day-load-aware option ordering even when all 5 weekdays are non-empty.
+  const unitCount = searchUnits.length;
+  const remainingMinMeetings = Array.from({ length: unitCount + 1 }, () => [0, 0, 0, 0, 0]);
+  for (let i = unitCount - 1; i >= 0; i--) {
+    const opts = searchUnits[i].options;
+    for (let d = 0; d < 5; d++) {
+      let minForUnit = Infinity;
+      for (let j = 0; j < opts.length; j++) {
+        const c = opts[j]._dayCounts[d];
+        if (c < minForUnit) minForUnit = c;
+      }
+      remainingMinMeetings[i][d] = remainingMinMeetings[i + 1][d] + (minForUnit === Infinity ? 0 : minForUnit);
+    }
+  }
+
+  function computeFreeDayBounds(curCounts, remMin) {
+    const min0 = curCounts[0] + remMin[0];
+    const min1 = curCounts[1] + remMin[1];
+    const min2 = curCounts[2] + remMin[2];
+    const min3 = curCounts[3] + remMin[3];
+    const min4 = curCounts[4] + remMin[4];
+
+    let maxFreeDays = 0;
+    if (min0 === 0) maxFreeDays++;
+    if (min1 === 0) maxFreeDays++;
+    if (min2 === 0) maxFreeDays++;
+    if (min3 === 0) maxFreeDays++;
+    if (min4 === 0) maxFreeDays++;
+
+    let minLightest = min0;
+    if (min1 < minLightest) minLightest = min1;
+    if (min2 < minLightest) minLightest = min2;
+    if (min3 < minLightest) minLightest = min3;
+    if (min4 < minLightest) minLightest = min4;
+
+    let maxDayScore;
+    if (maxFreeDays > 0) {
+      if (min4 === 0) maxDayScore = 100;
+      else if (min0 === 0) maxDayScore = 90;
+      else maxDayScore = 80;
+    } else {
+      if (min4 <= minLightest) maxDayScore = 50;
+      else if (min0 <= minLightest) maxDayScore = 40;
+      else if (min2 <= minLightest) maxDayScore = 30;
+      else maxDayScore = 20;
+    }
+
+    return { maxFreeDays, minLightest, maxDayScore };
+  }
+
+  function scoreOptionForOrdering(option, unitIndex) {
     const meetings = option.meetings;
     const avgStart = option._avgStart !== undefined
       ? option._avgStart
@@ -1059,22 +1116,62 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
     }
 
     if (normPreference === 'free_day') {
-      // Prefer options that reuse days already in use rather than spreading
-      // onto a currently-untouched day (greedily concentrates classes onto
-      // fewer days). Extra penalty for newly touching Friday/Monday, since
-      // those are the days most valuable to keep free (matches the final
-      // solution-ranking tie-break below).
-      let newDays = 0, touchesNewFriday = 0, touchesNewMonday = 0;
-      const optDays = option._days || meetings.map(m => m.day);
-      for (let i = 0; i < optDays.length; i++) {
-        const d = optDays[i];
-        if (dayUsageCounts[d] === 0) {
-          newDays++;
-          if (d === 'Friday') touchesNewFriday = 1;
-          if (d === 'Monday') touchesNewMonday = 1;
-        }
+      // Score each option by the best-possible outcome it leaves achievable
+      // (max free days, then fewest meetings on the lightest day, then
+      // preferred day tie-break). Unlike the old "newDays === 0" heuristic,
+      // this keeps protecting the lightest weekday (e.g. Wednesday) even
+      // when every weekday already has at least one forced lecture.
+      const remAfter = remainingMinMeetings[unitIndex + 1];
+      const optCounts = option._dayCounts;
+      const a0 = dayMeetingCounts[0] + optCounts[0] + remAfter[0];
+      const a1 = dayMeetingCounts[1] + optCounts[1] + remAfter[1];
+      const a2 = dayMeetingCounts[2] + optCounts[2] + remAfter[2];
+      const a3 = dayMeetingCounts[3] + optCounts[3] + remAfter[3];
+      const a4 = dayMeetingCounts[4] + optCounts[4] + remAfter[4];
+
+      let afterFreeDays = 0;
+      if (a0 === 0) afterFreeDays++;
+      if (a1 === 0) afterFreeDays++;
+      if (a2 === 0) afterFreeDays++;
+      if (a3 === 0) afterFreeDays++;
+      if (a4 === 0) afterFreeDays++;
+
+      let afterLightest = a0;
+      if (a1 < afterLightest) afterLightest = a1;
+      if (a2 < afterLightest) afterLightest = a2;
+      if (a3 < afterLightest) afterLightest = a3;
+      if (a4 < afterLightest) afterLightest = a4;
+
+      let afterDayScore;
+      if (afterFreeDays > 0) {
+        if (a4 === 0) afterDayScore = 100;
+        else if (a0 === 0) afterDayScore = 90;
+        else afterDayScore = 80;
+      } else {
+        if (a4 <= afterLightest) afterDayScore = 50;
+        else if (a0 <= afterLightest) afterDayScore = 40;
+        else if (a2 <= afterLightest) afterDayScore = 30;
+        else afterDayScore = 20;
       }
-      return newDays * 1000 + touchesNewFriday * 500 + touchesNewMonday * 100 + avgStart / 1440;
+
+      // Secondary tie-break: avoid adding classes to the lightest/empty days
+      // and prefer stacking onto days that are already busy.
+      const afterArr = [a0, a1, a2, a3, a4];
+      let spreadPenalty = 0;
+      for (let d = 0; d < 5; d++) {
+        const c = optCounts[d];
+        if (c === 0) continue;
+        if (afterArr[d] === afterLightest) spreadPenalty += c * 10;
+        else spreadPenalty += c / (afterArr[d] + 1);
+      }
+
+      return (
+        (5 - afterFreeDays) * 1000000 +
+        afterLightest * 100000 +
+        (100 - afterDayScore) * 500 +
+        spreadPenalty +
+        avgStart / 1440
+      );
     }
 
     // morning (default)
@@ -1126,8 +1223,7 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
   const currentAssignment = [];
   const currentMeetings = [];
 
-  const dayUsageCounts = { Monday: 0, Tuesday: 0, Wednesday: 0, Thursday: 0, Friday: 0 };
-  let uniqueDaysUsed = 0;
+  const dayMeetingCounts = [0, 0, 0, 0, 0];
 
   function backtrack(unitIndex) {
     if (searchLimited) return;
@@ -1141,22 +1237,33 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
       return;
     }
 
-    // Branch-and-bound: once a day is touched by a meeting it can never
-    // become free again, so (5 - daysUsedSoFar) is a hard ceiling on the
-    // freeDaysCount any completion of this partial schedule could reach.
-    // Once we're holding a full top-K, a branch whose ceiling can't beat
-    // the worst solution still in that list can be skipped entirely rather
-    // than enumerated leaf by leaf — this is what lets one strong candidate
-    // found early prune away the vast majority of the remaining tree.
-    if (normPreference === 'free_day') {
-      const bestPossibleFreeDays = WEEKDAYS.length - uniqueDaysUsed;
+    // Exact admissible branch-and-bound for free_day:
+    // Using current meeting counts + guaranteed minimum meetings from the
+    // remaining units, compute hard bounds on (freeDaysCount,
+    // lightestDaySessions, dayScore). Prune any branch that provably can't
+    // match our best tier so far (or beat the worst kept solution once top-K
+    // is full).
+    if (normPreference === 'free_day' && topSolutions.length > 0) {
+      const bounds = computeFreeDayBounds(dayMeetingCounts, remainingMinMeetings[unitIndex]);
       if (topSolutions.length >= maxSolutionsToKeep) {
         const worstKept = topSolutions[topSolutions.length - 1].core;
-        if (bestPossibleFreeDays < worstKept.freeDaysCount) {
-          return;
+        if (bounds.maxFreeDays < worstKept.freeDaysCount) return;
+        if (bounds.maxFreeDays === worstKept.freeDaysCount) {
+          if (bounds.minLightest > worstKept.lightestDaySessions) return;
+          if (
+            bounds.minLightest === worstKept.lightestDaySessions &&
+            bounds.maxDayScore < getFreeDayScore(worstKept)
+          ) {
+            return;
+          }
         }
-      } else if (topSolutions.length > 0 && topSolutions[0].core.freeDaysCount > 0) {
-        if (bestPossibleFreeDays === 0) {
+      } else {
+        const bestKept = topSolutions[0].core;
+        if (bounds.maxFreeDays < bestKept.freeDaysCount) return;
+        if (
+          bounds.maxFreeDays === bestKept.freeDaysCount &&
+          bounds.minLightest > bestKept.lightestDaySessions
+        ) {
           return;
         }
       }
@@ -1170,7 +1277,7 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
     const unit = searchUnits[unitIndex];
     const orderedOptions = usesDynamicOrdering
       ? [...unit.options].sort(
-          (a, b) => scoreOptionForOrdering(a, currentMeetings) - scoreOptionForOrdering(b, currentMeetings)
+          (a, b) => scoreOptionForOrdering(a, unitIndex) - scoreOptionForOrdering(b, unitIndex)
         )
       : unit.options; // pre-sorted once above — see comment on NODE_BUDGET
 
@@ -1191,22 +1298,20 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
         currentMeetings.push(...addedMeetings);
         currentAssignment.push(option);
 
-        const optDays = option._days;
-        if (optDays) {
-          for (let j = 0; j < optDays.length; j++) {
-            const d = optDays[j];
-            if (dayUsageCounts[d] !== undefined && ++dayUsageCounts[d] === 1) uniqueDaysUsed++;
-          }
-        }
+        const optCounts = option._dayCounts;
+        dayMeetingCounts[0] += optCounts[0];
+        dayMeetingCounts[1] += optCounts[1];
+        dayMeetingCounts[2] += optCounts[2];
+        dayMeetingCounts[3] += optCounts[3];
+        dayMeetingCounts[4] += optCounts[4];
 
         backtrack(unitIndex + 1);
 
-        if (optDays) {
-          for (let j = 0; j < optDays.length; j++) {
-            const d = optDays[j];
-            if (dayUsageCounts[d] !== undefined && --dayUsageCounts[d] === 0) uniqueDaysUsed--;
-          }
-        }
+        dayMeetingCounts[0] -= optCounts[0];
+        dayMeetingCounts[1] -= optCounts[1];
+        dayMeetingCounts[2] -= optCounts[2];
+        dayMeetingCounts[3] -= optCounts[3];
+        dayMeetingCounts[4] -= optCounts[4];
 
         currentAssignment.pop();
         currentMeetings.length -= addedMeetings.length;

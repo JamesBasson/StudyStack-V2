@@ -2992,7 +2992,7 @@ function App() {
           </button>
         </div>
 
-        {records.length > 0 && (
+        {records.length > 0 && selectedSemester && (
           <div className="header-center-tabs" role="tablist" aria-label="Workspace view">
             <button
               type="button"
@@ -3078,7 +3078,7 @@ function App() {
                     </div>
                   )}
 
-                  {records.length > 0 && (
+                  {records.length > 0 && selectedSemester && (
                     <div className="menu-section menu-section-mobile-only">
                       <span className="menu-label">View</span>
                       <div className="menu-view-grid" role="group" aria-label="Workspace view">

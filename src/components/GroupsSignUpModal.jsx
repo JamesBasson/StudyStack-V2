@@ -49,21 +49,66 @@ function locksEqual(a = {}, b = {}) {
   return keysA.every((k) => a[k] === b[k]);
 }
 
-function LockIcon({ locked = false, size = 13 }) {
-  if (locked) {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-      </svg>
-    );
-  }
+function LockIcon({ size = 12 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-      <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
     </svg>
   );
+}
+
+const DAY_ORDER = {
+  Monday: 1,
+  Tuesday: 2,
+  Wednesday: 3,
+  Thursday: 4,
+  Friday: 5,
+  Saturday: 6,
+  Sunday: 7,
+};
+
+function mergeLectureUnits(module, lectureUnits) {
+  const groupMeetingsMap = new Map();
+  for (const unit of lectureUnits) {
+    for (const opt of unit.options || []) {
+      if (!groupMeetingsMap.has(opt.group)) {
+        groupMeetingsMap.set(opt.group, new Map());
+      }
+      const seen = groupMeetingsMap.get(opt.group);
+      for (const m of opt.meetings || []) {
+        const key = `${m.day}|${m.time}`;
+        if (!seen.has(key)) seen.set(key, m);
+      }
+    }
+  }
+
+  const options = Array.from(groupMeetingsMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+    .map(([group, meetingsMap]) => {
+      const meetings = Array.from(meetingsMap.values()).sort((a, b) => {
+        const dA = DAY_ORDER[a.day] || 99;
+        const dB = DAY_ORDER[b.day] || 99;
+        if (dA !== dB) return dA - dB;
+        return (a.startMinutes ?? 0) - (b.startMinutes ?? 0);
+      });
+      return {
+        module,
+        activity: 'L',
+        unitKey: `${module}_L`,
+        group,
+        meetings,
+      };
+    });
+
+  return {
+    module,
+    activity: 'L',
+    unitKey: `${module}_L`,
+    isMixed: false,
+    options,
+    sourceUnits: lectureUnits,
+  };
 }
 
 export function GroupsSignUpModal({
@@ -103,14 +148,34 @@ export function GroupsSignUpModal({
       }
       byMod.get(unit.module).push(unit);
     }
-    return Array.from(byMod.entries()).map(([module, modUnits]) => ({
-      module,
-      theme: moduleThemesMap[module] || { bg: '#eff6ff', border: '#93c5fd', text: '#1d4ed8' },
-      units: modUnits,
-    }));
+
+    return Array.from(byMod.entries()).map(([module, modUnits]) => {
+      const lectureUnits = modUnits.filter((u) => (u.activity || '').toUpperCase() === 'L');
+      const otherUnits = modUnits.filter((u) => (u.activity || '').toUpperCase() !== 'L');
+      const rows = [];
+
+      if (lectureUnits.length > 0) {
+        rows.push(
+          lectureUnits.length === 1
+            ? { ...lectureUnits[0], unitKey: `${module}_L`, sourceUnits: lectureUnits }
+            : mergeLectureUnits(module, lectureUnits)
+        );
+      }
+
+      for (const u of otherUnits) {
+        rows.push({ ...u, sourceUnits: [u] });
+      }
+
+      return {
+        module,
+        theme: moduleThemesMap[module] || { bg: '#eff6ff', border: '#93c5fd', text: '#1d4ed8' },
+        units: rows,
+        rawUnits: modUnits,
+      };
+    });
   }, [units, moduleThemesMap]);
 
-  const getPlannedGroup = (unit) => {
+  const getPlannedGroupForRawUnit = (unit) => {
     const direct = selectedGroups?.[unit.unitKey];
     if (direct) return direct;
     const base = selectedGroups?.[`${unit.module}_${unit.activity}`];
@@ -118,70 +183,84 @@ export function GroupsSignUpModal({
     return unit.options?.[0]?.group || '';
   };
 
-  const getDraftLockForUnit = (unit) => {
-    if (draftLocks[unit.unitKey]) return draftLocks[unit.unitKey];
-    if (draftLocks[`${unit.module}_${unit.activity}`]) {
-      return draftLocks[`${unit.module}_${unit.activity}`];
+  const getPlannedSummaryForRow = (row) => {
+    const sources = row.sourceUnits || [row];
+    const groups = sources.map((u) => getPlannedGroupForRawUnit(u)).filter(Boolean);
+    const unique = Array.from(new Set(groups));
+    if (unique.length <= 1) {
+      return { isMixedAssigned: false, group: unique[0] || '', details: [] };
+    }
+    return {
+      isMixedAssigned: true,
+      group: unique[0] || '',
+      details: sources.map((u) => ({
+        unit: u,
+        group: getPlannedGroupForRawUnit(u),
+      })),
+    };
+  };
+
+  const getDraftLockForRow = (row) => {
+    const baseKey = `${row.module}_${row.activity}`;
+    if (draftLocks[baseKey]) return draftLocks[baseKey];
+    if (draftLocks[row.unitKey]) return draftLocks[row.unitKey];
+    for (const src of row.sourceUnits || []) {
+      if (draftLocks[src.unitKey]) return draftLocks[src.unitKey];
     }
     return '';
   };
 
-  const toggleUnitLock = (unit) => {
-    const currentForced = getDraftLockForUnit(unit);
+  const setRowLockGroup = (row, groupCode) => {
+    const baseKey = `${row.module}_${row.activity}`;
     setDraftLocks((prev) => {
       const next = { ...prev };
-      if (currentForced) {
-        delete next[unit.unitKey];
-        // Also clear base lecture key if present when toggling an unmixed or mixed period off
-        if (!unit.isMixed || next[`${unit.module}_${unit.activity}`]) {
-          delete next[`${unit.module}_${unit.activity}`];
-        }
-        return next;
+      // Clear any per-period keys for this module + activity so one group covers all lectures
+      for (const src of row.sourceUnits || []) {
+        delete next[src.unitKey];
       }
-
-      const defaultGroup =
-        (mode === 'timetable' ? getPlannedGroup(unit) : '') ||
-        unit.options?.[0]?.group ||
-        'G01';
-
-      next[unit.unitKey] = defaultGroup;
+      delete next[row.unitKey];
+      delete next[baseKey];
+      if (groupCode) {
+        next[baseKey] = groupCode;
+      }
       return next;
     });
   };
 
-  const setUnitLockGroup = (unit, groupCode) => {
-    setDraftLocks((prev) => ({
-      ...prev,
-      [unit.unitKey]: groupCode,
-    }));
-  };
-
   const activeDraftCount = useMemo(() => {
     let count = 0;
-    for (const unit of units) {
-      if (getDraftLockForUnit(unit)) count++;
+    for (const modGroup of moduleGroups) {
+      for (const row of modGroup.units) {
+        if (getDraftLockForRow(row)) count++;
+      }
     }
     return count;
-  }, [units, draftLocks]);
+  }, [moduleGroups, draftLocks]);
 
   const needsReSolve = useMemo(() => {
     if (mode !== 'timetable') return false;
     if (!locksEqual(draftLocks, lockedGroups)) return true;
-    // Also re-solve if a locked group doesn't match what's currently on the timetable
-    return units.some((unit) => {
-      const locked = getDraftLockForUnit(unit);
-      if (!locked) return false;
-      return getPlannedGroup(unit) !== locked;
-    });
-  }, [mode, draftLocks, lockedGroups, units, selectedGroups]);
+    return moduleGroups.some((modGroup) =>
+      modGroup.units.some((row) => {
+        const locked = getDraftLockForRow(row);
+        if (!locked) return false;
+        return (row.sourceUnits || [row]).some((u) => getPlannedGroupForRawUnit(u) !== locked);
+      })
+    );
+  }, [mode, draftLocks, lockedGroups, moduleGroups, selectedGroups]);
 
   const handleCopySignUpList = async () => {
     const semLabel = semester === 'S1' ? 'Semester 1' : 'Semester 2';
-    const lines = moduleGroups.map(({ module, units: modUnits }) => {
-      const parts = modUnits.map((u) => {
-        const grp = getPlannedGroup(u);
-        const locked = Boolean(getDraftLockForUnit(u));
-        return `${formatShortActivityLabel(u)}: ${grp}${locked ? ' (locked)' : ''}`;
+    const lines = moduleGroups.map(({ module, units: modRows }) => {
+      const parts = modRows.flatMap((row) => {
+        const locked = Boolean(getDraftLockForRow(row));
+        const summary = getPlannedSummaryForRow(row);
+        if (summary.isMixedAssigned && !locked) {
+          return summary.details.map(
+            (d) => `${formatShortActivityLabel(d.unit)}: ${d.group}`
+          );
+        }
+        return [`${formatShortActivityLabel(row)}: ${summary.group}${locked ? ' (locked)' : ''}`];
       });
       return `${module} — ${parts.join(' | ')}`;
     });
@@ -211,12 +290,13 @@ export function GroupsSignUpModal({
   };
 
   const handlePrimaryAction = () => {
-    // Keep only locks that correspond to currently active units (or base keys)
     const cleanLocks = {};
-    for (const unit of units) {
-      const val = getDraftLockForUnit(unit);
-      if (val && unit.options.some((o) => o.group === val)) {
-        cleanLocks[unit.unitKey] = val;
+    for (const modGroup of moduleGroups) {
+      for (const row of modGroup.units) {
+        const val = getDraftLockForRow(row);
+        if (val && row.options.some((o) => o.group === val)) {
+          cleanLocks[`${row.module}_${row.activity}`] = val;
+        }
       }
     }
     onApply?.(cleanLocks, needsReSolve);
@@ -251,7 +331,7 @@ export function GroupsSignUpModal({
           background: #ffffff;
           border: 1px solid #e2e7ef;
           border-radius: 16px;
-          width: min(740px, 100%);
+          width: min(680px, 100%);
           max-height: min(820px, 90vh);
           max-height: min(820px, 90dvh);
           box-shadow: 0 22px 54px rgba(13, 27, 46, 0.18);
@@ -279,7 +359,7 @@ export function GroupsSignUpModal({
           margin: 0;
         }
         .gsum-subtitle {
-          margin: 3px 0 0;
+          margin: 4px 0 0;
           font-size: 13px;
           color: #43536b;
           line-height: 1.45;
@@ -309,29 +389,29 @@ export function GroupsSignUpModal({
 
         .gsum-cheeky-banner {
           display: flex;
-          gap: 12px;
+          gap: 11px;
           align-items: flex-start;
-          padding: 12px 14px;
+          padding: 11px 14px;
           border-radius: 12px;
           background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
           border: 1px solid #fcd34d;
           color: #78350f;
         }
         .gsum-cheeky-emoji {
-          font-size: 18px;
+          font-size: 17px;
           line-height: 1.2;
           flex-shrink: 0;
           margin-top: 1px;
         }
         .gsum-cheeky-title {
-          font-size: 13.5px;
+          font-size: 13px;
           font-weight: 700;
           color: #92400e;
-          margin: 0 0 3px;
+          margin: 0 0 2px;
         }
         .gsum-cheeky-text {
           font-size: 12.5px;
-          line-height: 1.5;
+          line-height: 1.45;
           margin: 0;
           color: #78350f;
         }
@@ -373,17 +453,17 @@ export function GroupsSignUpModal({
         /* Sign-up Cheat Sheet Grid */
         .gsum-cheatsheet-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+          grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
           gap: 10px;
         }
         .gsum-cheat-card {
           background: #f8fafc;
           border: 1px solid #e2e7ef;
           border-radius: 11px;
-          padding: 11px 12px;
+          padding: 10px 12px;
           display: flex;
           flex-direction: column;
-          gap: 8px;
+          gap: 7px;
         }
         .gsum-cheat-mod {
           display: flex;
@@ -417,32 +497,28 @@ export function GroupsSignUpModal({
           font-size: 11.5px;
           color: #0d1b2e;
         }
-        .gsum-cheat-pill strong {
-          color: #0d3460;
-        }
+        .gsum-cheat-pill strong { color: #0d3460; }
         .gsum-cheat-pill.is-locked {
           background: #fffbeb;
           border-color: #f59e0b;
           color: #92400e;
         }
-        .gsum-cheat-pill.is-locked strong {
-          color: #92400e;
-        }
+        .gsum-cheat-pill.is-locked strong { color: #92400e; }
 
-        /* Forced / Locked Groups Controls */
+        /* Simple Single-Row Group Pickers */
         .gsum-locks-list {
           display: flex;
           flex-direction: column;
           gap: 10px;
         }
-        .gsum-mod-lock-card {
+        .gsum-mod-card {
           border: 1px solid #e2e7ef;
           border-radius: 12px;
           background: #ffffff;
           overflow: hidden;
         }
-        .gsum-mod-lock-header {
-          padding: 9px 13px;
+        .gsum-mod-header {
+          padding: 8px 13px;
           background: #f8fafc;
           border-bottom: 1px solid #edf2f7;
           display: flex;
@@ -450,101 +526,94 @@ export function GroupsSignUpModal({
           justify-content: space-between;
           gap: 8px;
         }
-        .gsum-unit-rows {
-          display: flex;
-          flex-direction: column;
-        }
         .gsum-unit-row {
-          padding: 10px 13px;
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
+          padding: 9px 13px;
+          display: grid;
+          grid-template-columns: minmax(115px, 145px) 1fr auto;
+          align-items: center;
+          gap: 10px;
           border-top: 1px solid #f1f5f9;
+          transition: background 0.12s ease;
         }
         .gsum-unit-row:first-child { border-top: none; }
-        .gsum-unit-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          flex-wrap: wrap;
+        .gsum-unit-row.is-locked {
+          background: #fffbeb;
         }
-        .gsum-unit-meta {
+        .gsum-unit-info {
           display: flex;
-          align-items: center;
-          gap: 8px;
-          flex-wrap: wrap;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
         }
         .gsum-unit-name {
           font-size: 13px;
           font-weight: 600;
           color: #0d1b2e;
-        }
-        .gsum-unit-planned {
-          font-family: var(--ss-font-mono, 'JetBrains Mono', monospace);
-          font-size: 11.5px;
-          color: #43536b;
-          background: #eff3f8;
-          padding: 2px 7px;
-          border-radius: 5px;
-        }
-        .gsum-lock-toggle {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
-          padding: 6px 11px;
+          gap: 5px;
+        }
+        .gsum-unit-sub {
+          font-family: var(--ss-font-mono, 'JetBrains Mono', monospace);
+          font-size: 11px;
+          color: #64748b;
+        }
+        .gsum-unit-row.is-locked .gsum-unit-sub {
+          color: #92400e;
+          font-weight: 600;
+        }
+        .gsum-select {
+          width: 100%;
+          font-family: var(--ss-font-body, 'Plus Jakarta Sans', sans-serif);
+          font-size: 13px;
+          font-weight: 500;
+          padding: 7px 10px;
           border-radius: 8px;
           border: 1px solid #cbd5e1;
           background: #ffffff;
-          color: #43536b;
-          font: inherit;
+          color: #0d1b2e;
+          cursor: pointer;
+          transition: border-color 0.12s ease, box-shadow 0.12s ease;
+        }
+        .gsum-select:hover { border-color: #94a3b8; }
+        .gsum-select:focus {
+          outline: none;
+          border-color: #1d5cd1;
+          box-shadow: 0 0 0 2px rgba(29, 92, 209, 0.16);
+        }
+        .gsum-select.is-locked {
+          border-color: #d97706;
+          font-weight: 600;
+          color: #78350f;
+        }
+        .gsum-select.is-locked:focus {
+          box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.2);
+        }
+        .gsum-only-badge {
+          font-family: var(--ss-font-mono, 'JetBrains Mono', monospace);
           font-size: 12px;
+          color: #64748b;
+          background: #f1f5f9;
+          padding: 6px 10px;
+          border-radius: 8px;
+          border: 1px solid #e2e7ef;
+          grid-column: 2 / 4;
+        }
+        .gsum-reset-btn {
+          background: #ffffff;
+          border: 1px solid #fcd34d;
+          color: #92400e;
+          border-radius: 7px;
+          padding: 6px 9px;
+          font: inherit;
+          font-size: 11.5px;
           font-weight: 600;
           cursor: pointer;
-          transition: all 0.12s ease;
-        }
-        .gsum-lock-toggle:hover {
-          border-color: #94a3b8;
-          background: #f8fafc;
-          color: #0d1b2e;
-        }
-        .gsum-lock-toggle.locked {
-          background: #fef3c7;
-          border-color: #d97706;
-          color: #92400e;
-        }
-        .gsum-forced-picker {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          flex-wrap: wrap;
-          padding: 8px 10px;
-          border-radius: 8px;
-          background: #fffbeb;
-          border: 1px solid #fde68a;
-        }
-        .gsum-forced-label {
-          font-size: 12px;
-          font-weight: 600;
-          color: #92400e;
           white-space: nowrap;
         }
-        .gsum-forced-select {
-          flex: 1;
-          min-width: 200px;
-          font-family: var(--ss-font-mono, 'JetBrains Mono', monospace);
-          font-size: 12.5px;
-          font-weight: 500;
-          padding: 6px 10px;
-          border-radius: 7px;
-          border: 1px solid #f59e0b;
-          background: #ffffff;
-          color: #0d1b2e;
-          cursor: pointer;
-        }
-        .gsum-forced-select:focus {
-          outline: none;
-          box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.2);
+        .gsum-reset-btn:hover { background: #fef3c7; }
+        .gsum-reset-placeholder {
+          width: 0;
         }
 
         .gsum-empty {
@@ -632,8 +701,22 @@ export function GroupsSignUpModal({
           .gsum-close-btn { width: 42px; height: 42px; align-items: center; justify-content: center; }
           .gsum-body { padding: 14px 16px 18px; -webkit-overflow-scrolling: touch; }
           .gsum-cheatsheet-grid { grid-template-columns: 1fr; }
-          .gsum-forced-select { font-size: 16px; min-height: 40px; }
-          .gsum-lock-toggle { min-height: 38px; }
+          .gsum-unit-row {
+            grid-template-columns: 1fr auto;
+            gap: 7px 8px;
+          }
+          .gsum-select {
+            grid-column: 1 / -1;
+            font-size: 16px;
+            min-height: 42px;
+          }
+          .gsum-only-badge {
+            grid-column: 1 / -1;
+          }
+          .gsum-reset-btn {
+            grid-row: 1;
+            grid-column: 2;
+          }
           .gsum-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
           .gsum-footer-actions { width: 100%; }
           .gsum-cancel-btn, .gsum-done-btn { flex: 1; min-height: 44px; text-align: center; }
@@ -644,12 +727,14 @@ export function GroupsSignUpModal({
         <div className="gsum-header">
           <div>
             <h2 id="gsum-title" className="gsum-title">
-              {mode === 'timetable' ? 'Group Sign-Up & Forced Groups' : 'Forced Groups & Sign-Up Locks'}
+              {mode === 'timetable'
+                ? 'Which groups to sign up for'
+                : "I can't choose groups for all my modules"}
             </h2>
             <p className="gsum-subtitle">
               {mode === 'timetable'
-                ? 'See exactly which groups to sign up for on the UP Portal, or lock groups you are forced into.'
-                : 'Stuck in a specific Practical, Tutorial, or Lecture group? Lock it here so StudyStack builds around it.'}
+                ? 'Here are the exact groups to pick on the UP Portal. Stuck in a different group? Just pick it in the dropdown below.'
+                : 'Stuck in a group the portal won’t let you change? Just pick that group below and leave everything else on “Any group”.'}
             </p>
           </div>
           <button type="button" className="gsum-close-btn" onClick={onClose} aria-label="Close">
@@ -668,9 +753,8 @@ export function GroupsSignUpModal({
                 Psst — the first few weeks of lectures don&apos;t really matter anyway
               </p>
               <p className="gsum-cheeky-text">
-                Nobody&apos;s taking attendance in a 400-seat hall during Week 1, and everyone covers the same slides.
-                Only lock a <strong>Lecture</strong> if the portal genuinely traps you there — focus mostly on{' '}
-                <strong>Practicals</strong> and <strong>Tutorials</strong> where sign-up spots actually matter.
+                Nobody checks attendance in Week 1, and every group covers the same slides. Mostly worry about{' '}
+                <strong>Practicals</strong> and <strong>Tutorials</strong> — only pick a <strong>Lecture</strong> below if the portal genuinely won&apos;t let you move.
               </p>
             </div>
           </div>
@@ -679,7 +763,7 @@ export function GroupsSignUpModal({
             <section>
               <div className="gsum-section-head">
                 <h3 className="gsum-section-title">
-                  What to sign up for ({semester === 'S1' ? 'Semester 1' : 'Semester 2'})
+                  Your sign-up list ({semester === 'S1' ? 'Semester 1' : 'Semester 2'})
                 </h3>
                 <button
                   type="button"
@@ -698,20 +782,32 @@ export function GroupsSignUpModal({
                       <span>{module}</span>
                     </div>
                     <div className="gsum-cheat-pills">
-                      {modUnits.map((unit) => {
-                        const planned = getPlannedGroup(unit);
-                        const isLocked = Boolean(getDraftLockForUnit(unit));
-                        return (
+                      {modUnits.flatMap((row) => {
+                        const isLocked = Boolean(getDraftLockForRow(row));
+                        const summary = getPlannedSummaryForRow(row);
+                        if (summary.isMixedAssigned && !isLocked) {
+                          return summary.details.map((d) => (
+                            <span
+                              key={d.unit.unitKey}
+                              className="gsum-cheat-pill"
+                              title={`${formatActivityLabel(d.unit)}: ${d.group}`}
+                            >
+                              <span>{formatShortActivityLabel(d.unit)}:</span>
+                              <strong>{d.group}</strong>
+                            </span>
+                          ));
+                        }
+                        return [
                           <span
-                            key={unit.unitKey}
+                            key={row.unitKey}
                             className={`gsum-cheat-pill ${isLocked ? 'is-locked' : ''}`}
-                            title={`${formatActivityLabel(unit)}: ${planned}${isLocked ? ' (forced/locked)' : ''}`}
+                            title={`${formatActivityLabel(row)}: ${summary.group}${isLocked ? ' (locked)' : ''}`}
                           >
-                            {isLocked && <LockIcon locked size={11} />}
-                            <span>{formatShortActivityLabel(unit)}:</span>
-                            <strong>{planned}</strong>
-                          </span>
-                        );
+                            {isLocked && <LockIcon size={11} />}
+                            <span>{formatShortActivityLabel(row)}:</span>
+                            <strong>{summary.group}</strong>
+                          </span>,
+                        ];
                       })}
                     </div>
                   </div>
@@ -723,94 +819,101 @@ export function GroupsSignUpModal({
           <section>
             <div className="gsum-section-head">
               <h3 className="gsum-section-title">
-                Can&apos;t change a group? Lock your forced groups ({activeDraftCount} locked)
+                Stuck in a group? Pick it here ({activeDraftCount} set)
               </h3>
             </div>
 
             {moduleGroups.length === 0 ? (
               <div className="gsum-empty">
-                Select at least one enrolled module first to see and lock its groups.
+                Select at least one enrolled module first to see its groups.
               </div>
             ) : (
               <div className="gsum-locks-list">
                 {moduleGroups.map(({ module, theme, units: modUnits }) => (
-                  <div className="gsum-mod-lock-card" key={module}>
-                    <div className="gsum-mod-lock-header">
+                  <div className="gsum-mod-card" key={module}>
+                    <div className="gsum-mod-header">
                       <div className="gsum-cheat-mod">
                         <span className="gsum-mod-dot" style={{ background: theme.border }} />
                         <span>{module}</span>
                       </div>
                       <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 500 }}>
-                        {modUnits.length} activit{modUnits.length === 1 ? 'y' : 'ies'}
+                        {modUnits.length} part{modUnits.length === 1 ? '' : 's'}
                       </span>
                     </div>
 
-                    <div className="gsum-unit-rows">
-                      {modUnits.map((unit) => {
-                        const forcedGroup = getDraftLockForUnit(unit);
+                    <div>
+                      {modUnits.map((row) => {
+                        const forcedGroup = getDraftLockForRow(row);
                         const isLocked = Boolean(forcedGroup);
-                        const planned = mode === 'timetable' ? getPlannedGroup(unit) : '';
-                        const singleOptionOnly = unit.options.length <= 1;
+                        const summary = mode === 'timetable' ? getPlannedSummaryForRow(row) : null;
+                        const singleOptionOnly = row.options.length <= 1;
+                        const hasMultiplePeriods = (row.sourceUnits?.length || 1) > 1;
 
                         return (
-                          <div className="gsum-unit-row" key={unit.unitKey}>
-                            <div className="gsum-unit-top">
-                              <div className="gsum-unit-meta">
-                                <span className="gsum-unit-name">{formatActivityLabel(unit)}</span>
-                                {mode === 'timetable' ? (
-                                  <span className="gsum-unit-planned">
-                                    Sign up: {planned}
-                                  </span>
-                                ) : (
-                                  <span className="gsum-unit-planned">
-                                    {unit.options.length === 1
-                                      ? `Only ${unit.options[0].group}`
-                                      : `${unit.options.length} groups`}
-                                  </span>
-                                )}
-                              </div>
-
-                              <button
-                                type="button"
-                                className={`gsum-lock-toggle ${isLocked ? 'locked' : ''}`}
-                                onClick={() => toggleUnitLock(unit)}
-                                aria-pressed={isLocked}
-                              >
-                                <LockIcon locked={isLocked} size={13} />
+                          <div
+                            className={`gsum-unit-row ${isLocked ? 'is-locked' : ''}`}
+                            key={row.unitKey}
+                          >
+                            <div className="gsum-unit-info">
+                              <span className="gsum-unit-name">
+                                {isLocked && <LockIcon size={12} />}
                                 <span>
-                                  {isLocked
-                                    ? `Forced: ${forcedGroup}`
-                                    : singleOptionOnly
-                                      ? 'Only 1 group'
-                                      : "Can't change group"}
+                                  {formatActivityLabel(row)}
+                                  {hasMultiplePeriods ? ' (all)' : ''}
                                 </span>
-                              </button>
+                              </span>
+                              <span className="gsum-unit-sub">
+                                {isLocked
+                                  ? `Locked to ${forcedGroup}${hasMultiplePeriods ? ' for all lectures' : ''}`
+                                  : mode === 'timetable'
+                                    ? summary?.isMixedAssigned
+                                      ? `Mixed (${summary.details.map((d) => `${d.unit.period} ${d.group}`).join(', ')})`
+                                      : `Currently ${summary?.group || ''}`
+                                    : `${row.options.length} option${row.options.length === 1 ? '' : 's'}`}
+                              </span>
                             </div>
 
-                            {isLocked && (
-                              <div className="gsum-forced-picker">
-                                <label
-                                  htmlFor={`lock-select-${unit.unitKey}`}
-                                  className="gsum-forced-label"
-                                >
-                                  Forced into group:
-                                </label>
+                            {singleOptionOnly ? (
+                              <div className="gsum-only-badge">
+                                Only {row.options[0]?.group || '1 group'} available
+                                {row.options[0] && formatOptionSchedule(row.options[0])
+                                  ? ` — ${formatOptionSchedule(row.options[0])}`
+                                  : ''}
+                              </div>
+                            ) : (
+                              <>
                                 <select
-                                  id={`lock-select-${unit.unitKey}`}
-                                  className="gsum-forced-select"
+                                  id={`lock-select-${row.unitKey}`}
+                                  aria-label={`${module} ${formatActivityLabel(row)} group`}
+                                  className={`gsum-select ${isLocked ? 'is-locked' : ''}`}
                                   value={forcedGroup}
-                                  onChange={(e) => setUnitLockGroup(unit, e.target.value)}
+                                  onChange={(e) => setRowLockGroup(row, e.target.value)}
                                 >
-                                  {unit.options.map((opt) => {
+                                  <option value="">
+                                    Any group (let StudyStack choose)
+                                  </option>
+                                  {row.options.map((opt) => {
                                     const sched = formatOptionSchedule(opt);
                                     return (
                                       <option key={opt.group} value={opt.group}>
-                                        {opt.group}{sched ? ` — ${sched}` : ''}
+                                        Must be {opt.group}{sched ? ` — ${sched}` : ''}
                                       </option>
                                     );
                                   })}
                                 </select>
-                              </div>
+                                {isLocked ? (
+                                  <button
+                                    type="button"
+                                    className="gsum-reset-btn"
+                                    onClick={() => setRowLockGroup(row, '')}
+                                    title="Let StudyStack choose any group again"
+                                  >
+                                    Reset
+                                  </button>
+                                ) : (
+                                  <span className="gsum-reset-placeholder" aria-hidden="true" />
+                                )}
+                              </>
                             )}
                           </div>
                         );
@@ -831,11 +934,11 @@ export function GroupsSignUpModal({
                 className="gsum-clear-btn"
                 onClick={() => setDraftLocks({})}
               >
-                Clear all locks ({activeDraftCount})
+                Clear all ({activeDraftCount})
               </button>
             ) : (
               <span className="gsum-lock-summary">
-                No forced groups — full flexibility enabled
+                All modules flexible — StudyStack picks the best groups
               </span>
             )}
           </div>
@@ -846,10 +949,10 @@ export function GroupsSignUpModal({
             <button type="button" className="gsum-done-btn" onClick={handlePrimaryAction}>
               {mode === 'timetable'
                 ? needsReSolve
-                  ? 'Re-generate around locked groups'
+                  ? 'Rebuild timetable with these groups'
                   : 'Done'
                 : activeDraftCount > 0
-                  ? `Save locks (${activeDraftCount})`
+                  ? `Save (${activeDraftCount} set)`
                   : 'Done'}
             </button>
           </div>

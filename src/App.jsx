@@ -171,10 +171,12 @@ function App() {
   const [clashNotice, setClashNotice] = useState(null); // { title, message } | null
   const [clashDetailsOpen, setClashDetailsOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false); // saved timetable has been loaded (or there was none)
+  const [dragZone, setDragZone] = useState(null); // null | 'sidebar' | 'welcome' | 'setup'
 
   const fileInputRef = useRef(null);
   const menuRef = useRef(null);
   const solverTimerRef = useRef(null);
+  const dragDepthRef = useRef({ sidebar: 0, welcome: 0, setup: 0 });
   const pendingAuthIntentRef = useRef(null); // null | 'friends' | 'sync'
 
   useEffect(() => () => {
@@ -338,9 +340,14 @@ function App() {
 
   const activeLockCount = useMemo(() => {
     if (!activeModalUnits.length) return 0;
-    return activeModalUnits.filter((u) =>
-      Boolean(lockedGroups[u.unitKey] || lockedGroups[`${u.module}_${u.activity}`])
-    ).length;
+    const lockedKeys = new Set();
+    for (const u of activeModalUnits) {
+      const baseKey = `${u.module}_${u.activity}`;
+      if (lockedGroups[baseKey] || lockedGroups[u.unitKey]) {
+        lockedKeys.add(baseKey);
+      }
+    }
+    return lockedKeys.size;
   }, [activeModalUnits, lockedGroups]);
 
   // Run solver for a specific module list, semester, preference, and mixable list
@@ -879,17 +886,49 @@ function App() {
     e.target.value = '';
   };
 
-  const onDrop = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    handleFile(f);
+  const isFileDrag = (e) => {
+    const types = e.dataTransfer?.types;
+    if (!types) return false;
+    return Array.from(types).includes('Files');
   };
 
-  const onDragOver = (e) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-  };
+  const makeDropHandlers = (zone) => ({
+    onDragEnter: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isFileDrag(e)) return;
+      dragDepthRef.current[zone] = (dragDepthRef.current[zone] || 0) + 1;
+      setDragZone(zone);
+    },
+    onDragOver: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      if (isFileDrag(e) && dragZone !== zone) setDragZone(zone);
+    },
+    onDragLeave: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isFileDrag(e)) return;
+      const next = Math.max(0, (dragDepthRef.current[zone] || 0) - 1);
+      dragDepthRef.current[zone] = next;
+      if (next === 0) {
+        setDragZone((cur) => (cur === zone ? null : cur));
+      }
+    },
+    onDrop: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepthRef.current[zone] = 0;
+      setDragZone(null);
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      handleFile(f);
+    },
+  });
+
+  const sidebarDropHandlers = makeDropHandlers('sidebar');
+  const welcomeDropHandlers = makeDropHandlers('welcome');
+  const setupDropHandlers = makeDropHandlers('setup');
 
   const downloadPdf = async () => {
     if (!schedule || !selectedSemester) return;
@@ -1694,9 +1733,14 @@ function App() {
           transition: border-color 0.15s ease, background 0.15s ease;
         }
 
-        .dropzone:hover {
+        .dropzone:hover,
+        .dropzone.is-drag-active {
           border-color: var(--accent-blue);
           background: #eff6ff;
+        }
+
+        .dropzone.is-drag-active {
+          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
         }
 
         .dropzone-label {
@@ -1711,6 +1755,124 @@ function App() {
           font-family: var(--font-mono);
           color: var(--text-muted);
           margin-top: 2px;
+        }
+
+        /* Main Welcome / Setup Drag-and-Drop Zone (prominent on laptop/desktop) */
+        .welcome-upload-card {
+          padding: 52px 28px;
+          text-align: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+        }
+
+        .welcome-dropzone {
+          width: min(520px, 100%);
+          border: 2px dashed var(--border-strong);
+          background: var(--bg-canvas);
+          border-radius: 14px;
+          padding: 32px 24px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 10px;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+        }
+
+        .welcome-dropzone:hover,
+        .welcome-dropzone.is-drag-active {
+          border-color: var(--accent-blue);
+          background: #eff6ff;
+        }
+
+        .welcome-dropzone.is-drag-active {
+          box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.14);
+          transform: translateY(-1px);
+        }
+
+        .welcome-dropzone:focus-visible {
+          outline: none;
+          border-color: var(--accent-blue);
+          box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+        }
+
+        .welcome-dropzone-icon {
+          width: 44px;
+          height: 44px;
+          border-radius: 12px;
+          background: #ffffff;
+          border: 1px solid var(--border-color);
+          color: var(--action-primary);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+
+        .welcome-dropzone.is-drag-active .welcome-dropzone-icon {
+          background: var(--action-primary);
+          border-color: var(--action-primary);
+          color: #ffffff;
+        }
+
+        .welcome-dropzone-prompt {
+          font-size: 14.5px;
+          font-weight: 600;
+          color: var(--text-primary);
+          line-height: 1.4;
+        }
+
+        .welcome-dropzone-sub {
+          font-size: 12.5px;
+          color: var(--text-muted);
+          margin-top: -4px;
+        }
+
+        .welcome-dropzone-or {
+          font-size: 11px;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
+          color: var(--text-muted);
+          margin: 2px 0;
+        }
+
+        .welcome-actions-row {
+          margin-top: 14px;
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 10px;
+        }
+
+        .setup-workflow-card.is-drag-active {
+          border-color: var(--accent-blue);
+          box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.14);
+          position: relative;
+        }
+
+        .setup-drop-hint {
+          margin-top: 8px;
+          font-size: 12px;
+          color: var(--text-muted);
+        }
+
+        .setup-drop-overlay {
+          position: absolute;
+          inset: 0;
+          border-radius: 16px;
+          background: rgba(239, 246, 255, 0.92);
+          border: 2px dashed var(--accent-blue);
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          color: var(--action-primary);
+          font-size: 15px;
+          font-weight: 700;
+          z-index: 10;
+          pointer-events: none;
         }
 
         .file-status-card {
@@ -1997,6 +2159,15 @@ function App() {
           justify-content: center;
           flex-wrap: wrap;
           gap: 10px;
+        }
+        .setup-stuck-btn {
+          border-color: #fcd34d;
+          background: #fffbeb;
+          color: #92400e;
+        }
+        .setup-stuck-btn:hover:not(:disabled) {
+          background: #fef3c7;
+          border-color: #f59e0b;
         }
         .setup-actions-hint {
           margin-top: 10px;
@@ -2615,6 +2786,17 @@ function App() {
           .canvas-toolbar { padding: 10px 12px; }
           .timetable-container { padding: 12px; -webkit-overflow-scrolling: touch; }
           .setup-workflow-card { padding: 20px 16px; margin: 12px; }
+          .setup-drop-hint { display: none; }
+          .welcome-upload-card { padding: 40px 18px; }
+          .welcome-dropzone {
+            border: none;
+            background: transparent;
+            padding: 0;
+          }
+          .welcome-dropzone-icon,
+          .welcome-dropzone-prompt,
+          .welcome-dropzone-sub,
+          .welcome-dropzone-or { display: none; }
           .clash-warning-box { margin: 12px 12px 0; }
           .mobile-doc-bar {
             display: flex;
@@ -2951,10 +3133,10 @@ function App() {
                       >
                         <span className="menu-item-left">
                           <Icons.Lock />
-                          <span>Sign-up list &amp; locks</span>
+                          <span>My groups &amp; sign-up list</span>
                         </span>
                         <span className="menu-item-meta">
-                          {activeLockCount > 0 ? `${activeLockCount} locked` : 'Groups'}
+                          {activeLockCount > 0 ? `${activeLockCount} stuck` : 'Open'}
                         </span>
                       </button>
                     )}
@@ -3201,12 +3383,11 @@ function App() {
               ) : (
                 <>
                   <div
-                    className="dropzone"
+                    className={`dropzone${dragZone === 'sidebar' ? ' is-drag-active' : ''}`}
                     role="button"
                     tabIndex={0}
                     aria-label="Upload UP module PDF — click or drop file here"
-                    onDrop={onDrop}
-                    onDragOver={onDragOver}
+                    {...sidebarDropHandlers}
                     onClick={() => {
                       setUploadError('');
                       fileInputRef.current?.click();
@@ -3223,7 +3404,9 @@ function App() {
                     <div className="dropzone-label">
                       {uploadState === 'processing'
                         ? 'Extracting schedule entries…'
-                        : 'Upload UP module PDF'}
+                        : dragZone === 'sidebar'
+                          ? 'Drop PDF to upload'
+                          : 'Upload UP module PDF'}
                     </div>
                     <div className="dropzone-hint">UP_MOD_XLS*.pdf</div>
                   </div>
@@ -3385,9 +3568,9 @@ function App() {
 
                 <div className="sidebar-section">
                   <div className="sidebar-heading">
-                    <span>Portal sign-up</span>
+                    <span>Groups &amp; sign-up</span>
                     {activeLockCount > 0 && (
-                      <span className="lock-count-badge">{activeLockCount} locked</span>
+                      <span className="lock-count-badge">{activeLockCount} stuck</span>
                     )}
                   </div>
                   <button
@@ -3401,10 +3584,10 @@ function App() {
                       </span>
                       <span>
                         <span className="signup-cta-title" style={{ display: 'block' }}>
-                          Sign-up list &amp; forced groups
+                          My groups &amp; sign-up list
                         </span>
                         <span className="signup-cta-sub" style={{ display: 'block' }}>
-                          See exact groups to register or lock forced ones
+                          See what to pick, or tell us if you can&apos;t change a group
                         </span>
                       </span>
                     </span>
@@ -3720,7 +3903,16 @@ function App() {
                   )
                 ) : (
                   /* Module Selection & Configuration Screen */
-                  <div className="setup-workflow-card">
+                  <div
+                    className={`setup-workflow-card${dragZone === 'setup' ? ' is-drag-active' : ''}`}
+                    {...setupDropHandlers}
+                  >
+                    {dragZone === 'setup' && (
+                      <div className="setup-drop-overlay" aria-hidden="true">
+                        <Icons.Upload />
+                        <span>Drop your UP_MOD_XLS*.pdf to replace</span>
+                      </div>
+                    )}
                     <div className="setup-workflow-header">
                       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
                         <img src="/studystack-mark.png" alt="StudyStack" width="36" height="36" style={{ objectFit: 'contain' }} />
@@ -3732,6 +3924,9 @@ function App() {
                       <p className="setup-workflow-desc">
                         {records.length} schedule entries extracted. Customize your enrolled modules, group mixing flexibility, and optimization goal.
                       </p>
+                      <div className="setup-drop-hint">
+                        Drag &amp; drop a new <code>UP_MOD_XLS*.pdf</code> anywhere on this card to replace it.
+                      </div>
                     </div>
 
                     <div className="setup-steps-grid setup-steps-grid-3">
@@ -3945,15 +4140,15 @@ function App() {
                     <div className="setup-actions-row">
                       <button
                         type="button"
-                        className="btn"
+                        className="btn setup-stuck-btn"
                         style={{ padding: '10px 18px', fontSize: 13, fontWeight: 600 }}
                         disabled={setupEnrolledModules.length === 0}
                         onClick={() => setGroupsModalOpen(true)}
                       >
                         <Icons.Lock />
-                        <span>Forced groups &amp; sign-up locks</span>
+                        <span>I can&apos;t choose groups for all my modules</span>
                         {activeLockCount > 0 && (
-                          <span className="lock-count-badge">{activeLockCount}</span>
+                          <span className="lock-count-badge">{activeLockCount} set</span>
                         )}
                       </button>
 
@@ -3969,12 +4164,12 @@ function App() {
                       </button>
                     </div>
                     <div className="setup-actions-hint">
-                      Stuck in a Practical, Tutorial, or Lecture group you can&apos;t change? Lock it first so your timetable builds around it.
+                      Already put into a group on the portal? Tap the yellow button to pick it so your timetable builds around it.
                     </div>
                   </div>
                 )
               ) : (
-                <div className="timetable-board" style={{ padding: '64px 24px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <div className="timetable-board welcome-upload-card">
                   <img
                     src="/studystack-logo-cropped.png"
                     alt="StudyStack Logo"
@@ -3986,16 +4181,52 @@ function App() {
                   <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 440, margin: '0 auto 22px', lineHeight: 1.6 }}>
                     Upload your official University of Pretoria module timetable PDF (<code style={{ fontFamily: 'var(--font-mono)', background: 'var(--bg-subtle)', padding: '2px 6px', borderRadius: 5, fontSize: 12.5 }}>UP_MOD_XLS*.pdf</code>) to automatically resolve clashes and generate your schedule.
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
+
+                  <div
+                    className={`welcome-dropzone${dragZone === 'welcome' ? ' is-drag-active' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Drag and drop UP module PDF here, or press to open file explorer"
+                    {...welcomeDropHandlers}
+                    onClick={() => { setUploadError(''); fileInputRef.current?.click(); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setUploadError('');
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                  >
+                    <div className="welcome-dropzone-icon" aria-hidden="true">
+                      <Icons.Upload />
+                    </div>
+                    <div className="welcome-dropzone-prompt">
+                      {uploadState === 'processing'
+                        ? 'Extracting schedule entries…'
+                        : dragZone === 'welcome'
+                          ? 'Drop your PDF here'
+                          : 'Drag & drop your UP_MOD_XLS*.pdf here'}
+                    </div>
+                    <div className="welcome-dropzone-sub">
+                      Processed locally in your browser — never uploaded
+                    </div>
+                    <div className="welcome-dropzone-or" aria-hidden="true">or</div>
                     <button
                       type="button"
                       className="btn btn-primary"
                       style={{ padding: '11px 24px', fontSize: 14, fontWeight: 600 }}
-                      onClick={() => { setUploadError(''); fileInputRef.current?.click(); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setUploadError('');
+                        fileInputRef.current?.click();
+                      }}
                     >
                       <Icons.Upload />
                       <span>Select UP module PDF</span>
                     </button>
+                  </div>
+
+                  <div className="welcome-actions-row">
                     <button
                       type="button"
                       className="guide-pill-btn inline"

@@ -6,8 +6,10 @@ import {
   checkIsAdmin,
   deleteErrorLog,
   fetchAdminDashboard,
+  fetchVisitorDiagnostics,
   updateFeedbackStatus,
 } from '../lib/analytics.js';
+import { WorldVisitorsMap } from '../components/WorldVisitorsMap.jsx';
 
 const RANGE_OPTIONS = [
   { label: '24h', days: 1 },
@@ -199,9 +201,11 @@ export function AdminPage({ onNavigate }) {
   const [rangeDays, setRangeDays] = useState(30);
   const [tab, setTab] = useState('overview'); // 'overview' | 'errors' | 'feedback'
   const [chartMetric, setChartMetric] = useState('timetables'); // 'timetables' | 'visitors' | 'views'
+  const [mapMetric, setMapMetric] = useState('visitors'); // 'visitors' | 'views'
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [dashboard, setDashboard] = useState(null);
+  const [diagnostics, setDiagnostics] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [expandedErrorId, setExpandedErrorId] = useState(null);
   const [errorSourceFilter, setErrorSourceFilter] = useState('all');
@@ -239,8 +243,12 @@ export function AdminPage({ onNavigate }) {
     setLoading(true);
     setLoadError('');
     try {
-      const res = await fetchAdminDashboard(daysToFetch);
+      const [res, diag] = await Promise.all([
+        fetchAdminDashboard(daysToFetch),
+        fetchVisitorDiagnostics(daysToFetch),
+      ]);
       setDashboard(res);
+      setDiagnostics(diag);
       setLastUpdated(new Date());
     } catch (err) {
       setLoadError(err?.message || 'Could not load analytics.');
@@ -311,6 +319,26 @@ export function AdminPage({ onNavigate }) {
   const summary = dashboard?.summary || {};
   const totals = dashboard?.totals || {};
   const dailySeries = dashboard?.daily || [];
+
+  const countryRows = useMemo(() => {
+    if (Array.isArray(dashboard?.countries) && dashboard.countries.length > 0) {
+      return dashboard.countries.map((c) => ({
+        code: c.code || c.country || '',
+        name: c.name || c.country_name || '',
+        visitors: Number(c.visitors || c.unique_visitors || 0),
+        views: Number(c.views || c.count || 0),
+        events: Number(c.events || c.count || 0),
+      }));
+    }
+    return diagnostics?.countries || [];
+  }, [dashboard, diagnostics]);
+
+  const countriesAvailable = Boolean(
+    (Array.isArray(dashboard?.countries) && dashboard.countries.length > 0) ||
+    diagnostics?.available
+  );
+
+  const visitorQuality = diagnostics?.quality || null;
 
   const prefRows = useMemo(() => {
     const raw = dashboard?.preferences || [];
@@ -680,6 +708,67 @@ export function AdminPage({ onNavigate }) {
           color: #ffffff;
         }
 
+        .adm-quality-card {
+          background: #ffffff;
+          border: 1px solid #e2e7ef;
+          border-radius: 14px;
+          padding: 16px 20px;
+          margin-bottom: 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .adm-quality-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+        .adm-quality-note {
+          margin: 0;
+          font-size: 12.5px;
+          color: #5b6b82;
+          line-height: 1.5;
+        }
+        .adm-quality-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 10px;
+        }
+        .adm-q-box {
+          background: #f8fafc;
+          border: 1px solid #e5eaf1;
+          border-radius: 10px;
+          padding: 10px 12px;
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+        }
+        .adm-q-box.highlight {
+          background: #eff6ff;
+          border-color: #bfdbfe;
+        }
+        .adm-q-label {
+          font-size: 11.5px;
+          font-weight: 600;
+          color: #5b6b82;
+        }
+        .adm-q-val {
+          font-family: 'JetBrains Mono', ui-monospace, monospace;
+          font-size: 20px;
+          font-weight: 700;
+          color: #0d1b2e;
+          font-variant-numeric: tabular-nums;
+        }
+        .adm-q-box.highlight .adm-q-val {
+          color: #1d5cd1;
+        }
+        .adm-q-sub {
+          font-size: 11px;
+          color: #64748b;
+        }
+
         .adm-card {
           background: #ffffff;
           border: 1px solid #e2e7ef;
@@ -922,11 +1011,13 @@ export function AdminPage({ onNavigate }) {
         }
         @media (max-width: 780px) {
           .adm-totals-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .adm-quality-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .adm-grid-2 { grid-template-columns: 1fr; }
         }
         @media (max-width: 560px) {
           .adm-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .adm-totals-strip { grid-template-columns: 1fr; }
+          .adm-quality-grid { grid-template-columns: 1fr; }
         }
       `}</style>
 
@@ -1035,7 +1126,11 @@ export function AdminPage({ onNavigate }) {
                     <div className="adm-kpi">
                       <span className="adm-kpi-label">Unique visitors</span>
                       <span className="adm-kpi-num">{formatNumber(summary.unique_visitors)}</span>
-                      <span className="adm-kpi-foot">{formatNumber(summary.page_views)} page views</span>
+                      <span className="adm-kpi-foot">
+                        {visitorQuality
+                          ? `${formatNumber(visitorQuality.engaged_visitors)} engaged · ${formatNumber(summary.page_views)} views`
+                          : `${formatNumber(summary.page_views)} page views`}
+                      </span>
                     </div>
                     <div className="adm-kpi">
                       <span className="adm-kpi-label">Timetables generated</span>
@@ -1087,6 +1182,43 @@ export function AdminPage({ onNavigate }) {
                     </div>
                   </div>
 
+                  <section className="adm-quality-card">
+                    <div className="adm-quality-head">
+                      <h2 className="adm-card-title">Visitor quality check</h2>
+                      <p className="adm-quality-note">
+                        Past counts included bots, link previews, local/preview sessions, and your own visits. Those are now filtered out automatically.
+                      </p>
+                    </div>
+                    {visitorQuality ? (
+                      <div className="adm-quality-grid">
+                        <div className="adm-q-box highlight">
+                          <span className="adm-q-label">Engaged visitors</span>
+                          <span className="adm-q-val">{formatNumber(visitorQuality.engaged_visitors)}</span>
+                          <span className="adm-q-sub">Used PDF, solver, Friends, feedback or login</span>
+                        </div>
+                        <div className="adm-q-box">
+                          <span className="adm-q-label">View-only IDs</span>
+                          <span className="adm-q-val">{formatNumber(visitorQuality.view_only_visitors)}</span>
+                          <span className="adm-q-sub">Only loaded a page (often bots or bounces)</span>
+                        </div>
+                        <div className="adm-q-box">
+                          <span className="adm-q-label">Single-event bounces</span>
+                          <span className="adm-q-val">{formatNumber(visitorQuality.single_event_visitors)}</span>
+                          <span className="adm-q-sub">One ping with a fresh localStorage ID</span>
+                        </div>
+                        <div className="adm-q-box">
+                          <span className="adm-q-label">Country-tagged events</span>
+                          <span className="adm-q-val">{formatNumber(visitorQuality.tagged_events)}</span>
+                          <span className="adm-q-sub">Of {formatNumber(visitorQuality.total_events)} events in range</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="adm-quality-note">
+                        Unique visitors counts distinct browser IDs stored in <code>localStorage</code>. Each incognito window, bot, link previewer, or cleared browser generates a new ID. New visits from bots, previews, and your own browser are now skipped before saving.
+                      </p>
+                    )}
+                  </section>
+
                   <section className="adm-card">
                     <div className="adm-card-head">
                       <h2 className="adm-card-title">Daily activity</h2>
@@ -1115,6 +1247,33 @@ export function AdminPage({ onNavigate }) {
                       </div>
                     </div>
                     <ActivityChart series={dailySeries} metric={chartMetric} />
+                  </section>
+
+                  <section className="adm-card">
+                    <div className="adm-card-head">
+                      <h2 className="adm-card-title">Visitors by country</h2>
+                      <div className="adm-segmented" role="group" aria-label="Map metric">
+                        <button
+                          type="button"
+                          className={`adm-seg-btn ${mapMetric === 'visitors' ? 'active' : ''}`}
+                          onClick={() => setMapMetric('visitors')}
+                        >
+                          Visitors
+                        </button>
+                        <button
+                          type="button"
+                          className={`adm-seg-btn ${mapMetric === 'views' ? 'active' : ''}`}
+                          onClick={() => setMapMetric('views')}
+                        >
+                          Views
+                        </button>
+                      </div>
+                    </div>
+                    <WorldVisitorsMap
+                      countries={countryRows}
+                      metric={mapMetric}
+                      available={countriesAvailable}
+                    />
                   </section>
 
                   <div className="adm-grid-2">

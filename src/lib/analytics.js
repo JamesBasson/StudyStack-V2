@@ -1,14 +1,153 @@
 import { supabase } from './supabaseClient.js';
 
 const VISITOR_STORAGE_KEY = 'studystack_visitor_id_v1';
+const OWNER_FLAG_KEY = 'studystack_is_owner_v1';
+const GEO_CACHE_KEY = 'studystack_geo_v1';
+const GEO_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_ERRORS_PER_LOAD = 15;
 const ERROR_DEDUP_MS = 10000;
+
+const BOT_UA_RE = /bot|crawl|spider|slurp|headless|lighthouse|pagespeed|pingdom|gtmetrix|uptime|monitor|facebookexternalhit|whatsapp|telegrambot|twitterbot|discordbot|slackbot|linkedinbot|embedly|pinterest|vercel-screenshot|curl|wget|python-requests|go-http-client|axios|node-fetch|puppeteer|playwright|phantomjs/i;
 
 let errorTrackingInstalled = false;
 let errorsSentThisLoad = 0;
 const recentErrorTimestamps = new Map();
 let lastTrackedPath = '';
 let lastTrackedAt = 0;
+let cachedGeo = null;
+let geoPromise = null;
+let isOwnerCached = null;
+
+function isLikelyBot() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return true;
+  if (navigator.webdriver === true) return true;
+  const ua = String(navigator.userAgent || '');
+  if (!ua || BOT_UA_RE.test(ua)) return true;
+  return false;
+}
+
+function isNonProductionHost() {
+  if (typeof window === 'undefined') return true;
+  const host = String(window.location?.hostname || '').toLowerCase();
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '[::1]' ||
+    host.endsWith('.local') ||
+    host.startsWith('ais-dev-') ||
+    host.startsWith('ais-pre-')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isOwnerBrowser() {
+  if (isOwnerCached === true) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.localStorage.getItem(OWNER_FLAG_KEY) === '1') {
+      isOwnerCached = true;
+      return true;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
+
+export function markOwnerBrowser(isOwner) {
+  isOwnerCached = Boolean(isOwner);
+  if (typeof window === 'undefined') return;
+  try {
+    if (isOwner) {
+      window.localStorage.setItem(OWNER_FLAG_KEY, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function shouldSkipTracking() {
+  return isLikelyBot() || isNonProductionHost() || isOwnerBrowser();
+}
+
+function readCachedGeo() {
+  if (cachedGeo) return cachedGeo;
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(GEO_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.country === 'string' &&
+      /^[A-Z]{2}$/.test(parsed.country) &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts < GEO_CACHE_TTL_MS
+    ) {
+      cachedGeo = {
+        country: parsed.country,
+        country_name: typeof parsed.country_name === 'string' ? parsed.country_name.slice(0, 64) : '',
+      };
+      return cachedGeo;
+    }
+  } catch {
+    // ignore storage/parse errors
+  }
+  return null;
+}
+
+function writeCachedGeo(geo) {
+  cachedGeo = geo;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ ...geo, ts: Date.now() }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Resolves the visitor's 2-letter country code once per week without storing
+ * their IP address. Never throws or blocks rendering.
+ */
+function ensureGeoLookup() {
+  const existing = readCachedGeo();
+  if (existing) return Promise.resolve(existing);
+  if (geoPromise) return geoPromise;
+  if (typeof window === 'undefined' || typeof fetch !== 'function' || shouldSkipTracking()) {
+    return Promise.resolve(null);
+  }
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 3500) : null;
+
+  geoPromise = fetch('https://get.geojs.io/v1/ip/country.json', {
+    method: 'GET',
+    credentials: 'omit',
+    cache: 'force-cache',
+    signal: controller?.signal,
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      const code = String(data?.country || '').toUpperCase().trim();
+      if (!/^[A-Z]{2}$/.test(code) || code === 'XX') return null;
+      const geo = {
+        country: code,
+        country_name: scrubText(data?.name || '', 64),
+      };
+      writeCachedGeo(geo);
+      return geo;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    });
+
+  return geoPromise;
+}
 
 function getVisitorId() {
   if (typeof window === 'undefined') return null;
@@ -61,7 +200,7 @@ function scrubStack(value, maxLen = 1200) {
 function safeMeta(meta) {
   if (!meta || typeof meta !== 'object') return {};
   const allowed = {};
-  const keys = Object.keys(meta).slice(0, 12);
+  const keys = Object.keys(meta).slice(0, 14);
   for (const key of keys) {
     const val = meta[key];
     if (val === null || val === undefined) continue;
@@ -87,14 +226,28 @@ const ALLOWED_EVENTS = new Set([
   'auth_signed_in',
 ]);
 
+const ENGAGED_EVENTS = new Set([
+  'pdf_parsed',
+  'timetable_generated',
+  'pdf_exported',
+  'friends_opened',
+  'feedback_submitted',
+  'auth_signed_in',
+]);
+
 export function trackEvent(eventName, meta = {}, options = {}) {
   if (typeof window === 'undefined') return;
   const cleanName = String(eventName || '').trim().toLowerCase().slice(0, 48);
   if (!ALLOWED_EVENTS.has(cleanName)) return;
 
   const pagePath = sanitizePath(options.path);
-  // Skip tracking admin owner browsing so analytics reflect real students.
-  if (pagePath.startsWith('/admin') && cleanName === 'page_view') return;
+  if (pagePath.startsWith('/admin')) {
+    markOwnerBrowser(true);
+    return;
+  }
+
+  // Skip bots, link previewers, local/preview hosts, and the owner's browser.
+  if (shouldSkipTracking()) return;
 
   if (cleanName === 'page_view') {
     const now = Date.now();
@@ -103,16 +256,34 @@ export function trackEvent(eventName, meta = {}, options = {}) {
     lastTrackedAt = now;
   }
 
-  const payload = {
-    event_name: cleanName,
-    visitor_id: getVisitorId(),
-    page_path: pagePath,
-    device_type: getDeviceType(),
-    meta: safeMeta(meta),
-  };
+  const baseMeta = safeMeta(meta);
+  const visitorId = getVisitorId();
+  const deviceType = getDeviceType();
 
-  Promise.resolve()
-    .then(() => supabase.from('app_events').insert(payload))
+  const waitForGeo = readCachedGeo()
+    ? Promise.resolve(readCachedGeo())
+    : Promise.race([
+        ensureGeoLookup(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+
+  Promise.resolve(waitForGeo)
+    .then((geo) => {
+      // Re-check owner flag in case checkIsAdmin() resolved while waiting.
+      if (shouldSkipTracking()) return null;
+      const mergedMeta = { ...baseMeta };
+      if (geo?.country) {
+        mergedMeta.country = geo.country;
+        if (geo.country_name) mergedMeta.country_name = geo.country_name;
+      }
+      return supabase.from('app_events').insert({
+        event_name: cleanName,
+        visitor_id: visitorId,
+        page_path: pagePath,
+        device_type: deviceType,
+        meta: mergedMeta,
+      });
+    })
     .catch(() => {
       // Analytics must never interrupt the student experience.
     });
@@ -120,6 +291,7 @@ export function trackEvent(eventName, meta = {}, options = {}) {
 
 export function trackError(source, err, extraMeta = {}) {
   if (typeof window === 'undefined') return;
+  if (shouldSkipTracking()) return;
   if (errorsSentThisLoad >= MAX_ERRORS_PER_LOAD) return;
 
   const rawMsg = err instanceof Error ? err.message : String(err || 'Unknown error');
@@ -167,6 +339,11 @@ export function installErrorTracking() {
   if (typeof window === 'undefined' || errorTrackingInstalled) return () => {};
   errorTrackingInstalled = true;
 
+  // Warm the cached country lookup in the background for returning/new visitors.
+  if (!shouldSkipTracking()) {
+    ensureGeoLookup();
+  }
+
   const onError = (event) => {
     trackError('runtime', event?.error || event?.message || 'Runtime error', {
       filename: event?.filename ? String(event.filename).split('/').pop() : '',
@@ -192,7 +369,9 @@ export async function checkIsAdmin() {
   try {
     const { data, error } = await supabase.rpc('is_admin');
     if (error) return false;
-    return Boolean(data);
+    const ok = Boolean(data);
+    if (ok) markOwnerBrowser(true);
+    return ok;
   } catch {
     return false;
   }
@@ -215,6 +394,110 @@ export async function fetchAdminDashboard(days = 30) {
   }
 
   return data || null;
+}
+
+/**
+ * Fetches owner-readable rows from `app_events` to compute country choropleth
+ * counts (from `meta.country`) and visitor-quality diagnostics (engaged vs
+ * single-view/bounce IDs). Returns `{ available: false }` gracefully if RLS
+ * only exposes the `get_admin_dashboard` RPC.
+ */
+export async function fetchVisitorDiagnostics(days = 30) {
+  try {
+    const span = Number.isFinite(days) && days > 0 ? days : 30;
+    const sinceIso = new Date(Date.now() - span * 24 * 60 * 60 * 1000).toISOString();
+
+    const { data, error } = await supabase
+      .from('app_events')
+      .select('visitor_id, event_name, page_path, meta, created_at')
+      .gte('created_at', sinceIso)
+      .order('created_at', { ascending: false })
+      .limit(5000);
+
+    if (error || !Array.isArray(data)) {
+      return { available: false, countries: [], quality: null };
+    }
+
+    const visitorMap = new Map();
+    const countryMap = new Map();
+    let missingVisitorIdEvents = 0;
+    let totalEvents = 0;
+    let taggedEvents = 0;
+
+    for (const row of data) {
+      totalEvents += 1;
+      const vid = row?.visitor_id ? String(row.visitor_id) : '';
+      const ev = String(row?.event_name || '');
+      const meta = row?.meta && typeof row.meta === 'object' ? row.meta : {};
+      const country = String(meta.country || '').toUpperCase().trim();
+      const countryName = String(meta.country_name || '').trim();
+
+      if (!vid) {
+        missingVisitorIdEvents += 1;
+      } else {
+        let info = visitorMap.get(vid);
+        if (!info) {
+          info = { events: 0, pageViews: 0, engaged: false, country: '', firstAt: row.created_at, lastAt: row.created_at };
+          visitorMap.set(vid, info);
+        }
+        info.events += 1;
+        if (ev === 'page_view') info.pageViews += 1;
+        if (ENGAGED_EVENTS.has(ev)) info.engaged = true;
+        if (!info.country && /^[A-Z]{2}$/.test(country)) info.country = country;
+        if (row.created_at && row.created_at < info.firstAt) info.firstAt = row.created_at;
+        if (row.created_at && row.created_at > info.lastAt) info.lastAt = row.created_at;
+      }
+
+      if (/^[A-Z]{2}$/.test(country) && country !== 'XX') {
+        taggedEvents += 1;
+        let cEntry = countryMap.get(country);
+        if (!cEntry) {
+          cEntry = { code: country, name: countryName, visitors: new Set(), views: 0, events: 0 };
+          countryMap.set(country, cEntry);
+        }
+        if (countryName && !cEntry.name) cEntry.name = countryName;
+        if (vid) cEntry.visitors.add(vid);
+        if (ev === 'page_view') cEntry.views += 1;
+        cEntry.events += 1;
+      }
+    }
+
+    let engagedVisitors = 0;
+    let viewOnlyVisitors = 0;
+    let singleEventVisitors = 0;
+    for (const info of visitorMap.values()) {
+      if (info.engaged) engagedVisitors += 1;
+      else viewOnlyVisitors += 1;
+      if (info.events === 1 && !info.engaged) singleEventVisitors += 1;
+    }
+
+    const countries = Array.from(countryMap.values())
+      .map((c) => ({
+        code: c.code,
+        name: c.name,
+        visitors: c.visitors.size,
+        views: c.views,
+        events: c.events,
+      }))
+      .sort((a, b) => b.visitors - a.visitors || b.views - a.views);
+
+    return {
+      available: true,
+      truncated: data.length >= 5000,
+      countries,
+      quality: {
+        total_events: totalEvents,
+        tagged_events: taggedEvents,
+        unique_ids: visitorMap.size,
+        engaged_visitors: engagedVisitors,
+        view_only_visitors: viewOnlyVisitors,
+        single_event_visitors: singleEventVisitors,
+        missing_id_events: missingVisitorIdEvents,
+      },
+    };
+  } catch {
+    return { available: false, countries: [], quality: null };
+  }
 }
 
 export async function updateFeedbackStatus(id, status) {

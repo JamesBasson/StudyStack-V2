@@ -1,9 +1,9 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { PortalGuideModal } from '../components/PortalGuideModal.jsx';
 import { NavLink } from '../components/NavLink.jsx';
 import { useSeo } from '../lib/useSeo.js';
 
 const TimetableDemo = lazy(() => import('../components/TimetableDemo.jsx'));
+const PortalGuideModal = lazy(() => import('../components/PortalGuideModal.jsx'));
 
 const IconZap = ({ size = 16 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -260,7 +260,11 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
 
   return (
     <div className="landing-root">
-      <PortalGuideModal open={showPortalGuide} onClose={() => setShowPortalGuide(false)} />
+      {showPortalGuide && (
+        <Suspense fallback={null}>
+          <PortalGuideModal open={showPortalGuide} onClose={() => setShowPortalGuide(false)} />
+        </Suspense>
+      )}
       <style>{`
         .landing-root,
         .landing-root *,
@@ -1486,14 +1490,9 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
 
         <div className="landing-nav-links">
           <a href="#demo" className="landing-nav-link" onClick={handleNavClick('demo')}>Demo</a>
+          <a href="#how-it-works" className="landing-nav-link" onClick={handleNavClick('how-it-works')}>How it works</a>
           <NavLink view="books" className="landing-nav-link landing-nav-link-btn" onNavigate={onNavigate}>
             Textbooks
-          </NavLink>
-          <a href="#how-it-works" className="landing-nav-link" onClick={handleNavClick('how-it-works')}>How it works</a>
-          <a href="#features" className="landing-nav-link" onClick={handleNavClick('features')}>Features</a>
-          <a href="#friends" className="landing-nav-link" onClick={handleNavClick('friends')}>Friends</a>
-          <NavLink view="feedback" className="landing-nav-link landing-nav-link-btn" onNavigate={onNavigate}>
-            Feedback
           </NavLink>
         </div>
 
@@ -1528,12 +1527,9 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
       {menuOpen && (
         <div className="landing-mobile-menu" id="landing-mobile-menu">
           <a href="#demo" onClick={handleNavClick('demo')}>Demo</a>
-          <NavLink view="books" onNavigate={(v) => { setMenuOpen(false); onNavigate?.(v); }}>Textbooks</NavLink>
           <a href="#how-it-works" onClick={handleNavClick('how-it-works')}>How it works</a>
-          <a href="#features" onClick={handleNavClick('features')}>Features</a>
-          <a href="#friends" onClick={handleNavClick('friends')}>Friends</a>
+          <NavLink view="books" onNavigate={(v) => { setMenuOpen(false); onNavigate?.(v); }}>Textbooks</NavLink>
           <a href="#faq" onClick={handleNavClick('faq')}>FAQ</a>
-          <NavLink view="feedback" onNavigate={(v) => { setMenuOpen(false); onNavigate?.(v); }}>Suggest a feature / report bug</NavLink>
         </div>
       )}
 
@@ -1845,9 +1841,6 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
                   <IconBook size={17} />
                   <span>Browse textbooks</span>
                 </NavLink>
-                <NavLink view="books" onNavigate={onNavigate} className="market-cta-link">
-                  Sell a book in a minute →
-                </NavLink>
               </div>
             </div>
           </div>
@@ -2062,9 +2055,6 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
           <NavLink view="books" onNavigate={onNavigate} className="banner-btn banner-btn-outline">
             <span>Browse textbooks</span>
           </NavLink>
-          <NavLink view="feedback" onNavigate={onNavigate} className="banner-btn banner-btn-outline">
-            <span>Suggest a feature</span>
-          </NavLink>
         </div>
       </div>
 
@@ -2084,19 +2074,14 @@ export function LandingPage({ onLaunchGenerator, onNavigate }) {
 
             <div className="footer-links-row">
               <a href="#demo" className="footer-link-item" onClick={handleNavClick('demo')}>Demo</a>
-              <NavLink view="books" onNavigate={onNavigate} className="footer-action-btn">
-                Textbooks →
-              </NavLink>
               <a href="#how-it-works" className="footer-link-item" onClick={handleNavClick('how-it-works')}>How it works</a>
-              <a href="#features" className="footer-link-item" onClick={handleNavClick('features')}>Features</a>
-              <a href="#friends" className="footer-link-item" onClick={handleNavClick('friends')}>Friends</a>
+              <NavLink view="books" onNavigate={onNavigate} className="footer-link-item">
+                Textbooks
+              </NavLink>
               <a href="#faq" className="footer-link-item" onClick={handleNavClick('faq')}>FAQ</a>
               <NavLink view="feedback" onNavigate={onNavigate} className="footer-link-item">
                 Feedback &amp; bugs
               </NavLink>
-              <button type="button" className="footer-action-btn" onClick={onLaunchGenerator}>
-                Open generator →
-              </button>
             </div>
           </div>
 

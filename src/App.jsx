@@ -1,17 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Analytics } from '@vercel/analytics/react';
 import { buildDecisionUnits, generateTimetable, isMatchingSemester, parseTimeRange } from './lib/timetableGenerator.js';
-import { exportTimetablePdf } from './lib/timetablePdf.js';
-import { parsePdf } from './lib/pdfParser.js';
 import { LandingPage } from './pages/LandingPage.jsx';
-import { AuthPage } from './pages/AuthPage.jsx';
-import { EmailConfirmedPage } from './pages/EmailConfirmedPage.jsx';
-import { BooksPage } from './pages/BooksPage.jsx';
-import { LegalPage } from './pages/LegalPage.jsx';
-import { GuidePage } from './pages/GuidePage.jsx';
-import { FeedbackPage } from './pages/FeedbackPage.jsx';
-import { AdminPage } from './pages/AdminPage.jsx';
 import { checkIsAdmin, installErrorTracking, trackError, trackEvent } from './lib/analytics.js';
 import { clearAuthLanding, getAuthLanding, getSession, onSessionChange, signOut } from './lib/auth.js';
 import {
@@ -24,13 +15,28 @@ import {
 import { DAYS, PERIODS, MODULE_THEMES, recordsToEvents } from './lib/timetableEvents.js';
 import { useHashRoute } from './lib/useHashRoute.js';
 import { useSeo } from './lib/useSeo.js';
+import { useFriendsShare } from './lib/useFriendsShare.js';
 import { Icons } from './components/Icons.jsx';
 import { EventInspector } from './components/EventInspector.jsx';
 import { GeneratingOverlay } from './components/GeneratingOverlay.jsx';
-import { PortalGuideModal } from './components/PortalGuideModal.jsx';
-import { GroupsSignUpModal } from './components/GroupsSignUpModal.jsx';
-import { FriendsModal, useFriendsShare } from './components/FriendsModal.jsx';
-import { ClassListView } from './components/ClassListView.jsx';
+
+const AuthPage = lazy(() => import('./pages/AuthPage.jsx'));
+const EmailConfirmedPage = lazy(() => import('./pages/EmailConfirmedPage.jsx'));
+const BooksPage = lazy(() => import('./pages/BooksPage.jsx'));
+const LegalPage = lazy(() => import('./pages/LegalPage.jsx'));
+const GuidePage = lazy(() => import('./pages/GuidePage.jsx'));
+const FeedbackPage = lazy(() => import('./pages/FeedbackPage.jsx'));
+const AdminPage = lazy(() => import('./pages/AdminPage.jsx'));
+const PortalGuideModal = lazy(() => import('./components/PortalGuideModal.jsx'));
+const GroupsSignUpModal = lazy(() => import('./components/GroupsSignUpModal.jsx'));
+const FriendsModal = lazy(() => import('./components/FriendsModal.jsx').then((m) => ({ default: m.FriendsModal })));
+const ClassListView = lazy(() => import('./components/ClassListView.jsx'));
+
+const PageFallback = () => (
+  <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 14 }}>
+    Loading…
+  </div>
+);
 
 function GeneratorSeo() {
   useSeo({
@@ -168,6 +174,14 @@ function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [groupsModalOpen, setGroupsModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [signInHintDismissed, setSignInHintDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('studystack_signin_hint_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [busyLabel, setBusyLabel] = useState('');
   const [clashNotice, setClashNotice] = useState(null); // { title, message } | null
   const [clashDetailsOpen, setClashDetailsOpen] = useState(false);
@@ -855,6 +869,7 @@ function App() {
       setUploadState('processing');
       // Parse 100% in-browser before clearing any currently loaded timetable so a
       // corrupt replacement PDF never wipes out the student's working schedule.
+      const { parsePdf } = await import('./lib/pdfParser.js');
       const data = await parsePdf(file);
 
       setSelectedFileName(file.name);
@@ -935,6 +950,7 @@ function App() {
     if (!schedule || !selectedSemester) return;
     setIsExporting(true);
     try {
+      const { exportTimetablePdf } = await import('./lib/timetablePdf.js');
       // Yield one frame so the "Generating PDF…" label paints before building the document.
       await new Promise((resolve) => requestAnimationFrame(resolve));
       exportTimetablePdf({
@@ -968,50 +984,74 @@ function App() {
       navigateTo(view);
     };
     return (
-      <EmailConfirmedPage
-        landing={authLanding}
-        onContinue={() => leaveLanding('generator')}
-        onSignIn={() => leaveLanding('auth')}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <EmailConfirmedPage
+          landing={authLanding}
+          onContinue={() => leaveLanding('generator')}
+          onSignIn={() => leaveLanding('auth')}
+        />
+      </Suspense>
     );
   }
 
   // Public pages: they don't need to wait for the stored session.
   if (currentView === 'books') {
-    return <BooksPage session={session} authChecked={authReady} onNavigate={navigateTo} />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <BooksPage session={session} authChecked={authReady} onNavigate={navigateTo} />
+      </Suspense>
+    );
   }
   if (currentView === 'guide') {
-    return <GuidePage onNavigate={navigateTo} />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <GuidePage onNavigate={navigateTo} />
+      </Suspense>
+    );
   }
   if (currentView === 'feedback') {
-    return <FeedbackPage session={session} onNavigate={navigateTo} />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <FeedbackPage session={session} onNavigate={navigateTo} />
+      </Suspense>
+    );
   }
   if (currentView === 'admin') {
     if (!authReady || !ownerChecked || !isOwner) return null;
-    return <AdminPage onNavigate={navigateTo} />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <AdminPage onNavigate={navigateTo} />
+      </Suspense>
+    );
   }
   if (currentView === 'terms' || currentView === 'privacy') {
-    return <LegalPage page={currentView} onNavigate={navigateTo} />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <LegalPage page={currentView} onNavigate={navigateTo} />
+      </Suspense>
+    );
   }
 
-  // Wait for the stored session to load so a signed-in person never sees a flash of the sign-in form.
-  if (!authReady && currentView !== 'landing') return null;
+  // Only wait for stored session on /auth so signed-in visitors don't see a flash of the login form.
+  if (!authReady && currentView === 'auth') return <PageFallback />;
 
   // Sign-in is optional: only show AuthPage when the user chooses to sign in (sync or Friends).
   if (!session && currentView === 'auth') {
     return (
-      <AuthPage
-        onAuthenticated={(s) => {
-          setSession(s);
-          navigateTo('generator');
-        }}
-        onBack={() => {
-          const backTo = pendingAuthIntentRef.current ? 'generator' : 'landing';
-          pendingAuthIntentRef.current = null;
-          navigateTo(backTo);
-        }}
-        onNavigate={navigateTo}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <AuthPage
+          onAuthenticated={(s) => {
+            setSession(s);
+            navigateTo('generator');
+          }}
+          onBack={() => {
+            const backTo = pendingAuthIntentRef.current ? 'generator' : 'landing';
+            pendingAuthIntentRef.current = null;
+            navigateTo(backTo);
+          }}
+          onNavigate={navigateTo}
+        />
+      </Suspense>
     );
   }
 
@@ -1197,6 +1237,136 @@ function App() {
         @media (max-width: 640px) {
           .header-feedback-btn { padding: 0 9px; }
           .header-feedback-label { display: none; }
+        }
+
+        .header-signin-wrap {
+          position: relative;
+          display: inline-flex;
+          align-items: center;
+        }
+        .header-signin-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          height: 36px;
+          padding: 0 13px;
+          border-radius: 9px;
+          border: 1px solid #0d3460;
+          background: #0d3460;
+          color: #ffffff;
+          font-family: var(--font-sans);
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          box-shadow: 0 2px 6px rgba(13, 52, 96, 0.18);
+          transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+        }
+        .header-signin-btn:hover {
+          background: #144985;
+          box-shadow: 0 4px 10px rgba(13, 52, 96, 0.24);
+        }
+        .header-signin-btn:active {
+          transform: translateY(1px);
+        }
+
+        .signin-callout {
+          position: absolute;
+          top: calc(100% + 4px);
+          right: -6px;
+          display: flex;
+          align-items: flex-start;
+          gap: 2px;
+          pointer-events: auto;
+          z-index: 45;
+          animation: signinCalloutFloat 2.8s ease-in-out infinite;
+          filter: drop-shadow(0 3px 10px rgba(13, 27, 46, 0.14));
+        }
+        @keyframes signinCalloutFloat {
+          0%, 100% { transform: translateY(0); }
+          50% { transform: translateY(-3px); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .signin-callout { animation: none; }
+        }
+        .signin-callout-bubble {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          margin-top: 20px;
+          padding: 6px 10px 6px 11px;
+          border-radius: 10px;
+          background: #fffbeb;
+          border: 1.5px solid #f59e0b;
+          color: #78350f;
+          font-family: var(--font-sans);
+          font-size: 12px;
+          font-weight: 700;
+          line-height: 1.25;
+          white-space: nowrap;
+          cursor: pointer;
+          transform: rotate(-2deg);
+          transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .signin-callout-bubble:hover {
+          background: #fef3c7;
+          border-color: #d97706;
+        }
+        .signin-callout-close {
+          background: transparent;
+          border: none;
+          color: #92400e;
+          cursor: pointer;
+          padding: 0 2px;
+          font-size: 14px;
+          line-height: 1;
+          opacity: 0.7;
+          display: inline-flex;
+          align-items: center;
+        }
+        .signin-callout-close:hover {
+          opacity: 1;
+        }
+        .signin-callout-arrow {
+          width: 44px;
+          height: 36px;
+          margin-left: -4px;
+          margin-top: -2px;
+          flex-shrink: 0;
+          pointer-events: none;
+          color: #d97706;
+        }
+        @media (max-width: 640px) {
+          .header-signin-btn {
+            height: 34px;
+            padding: 0 10px;
+            font-size: 12.5px;
+            gap: 4px;
+          }
+          .header-signin-btn svg {
+            display: none;
+          }
+          .signin-callout {
+            right: -34px;
+            top: calc(100% + 4px);
+          }
+          .signin-callout-bubble {
+            font-size: 11px;
+            padding: 5px 8px 5px 9px;
+            margin-top: 16px;
+          }
+          .signin-callout-arrow {
+            width: 34px;
+            height: 28px;
+          }
+        }
+        @media (max-width: 420px) {
+          .header-home-link {
+            display: none;
+          }
+          .signin-callout {
+            right: -46px;
+          }
         }
 
         .header-center-tabs {
@@ -3031,6 +3201,76 @@ function App() {
             </svg>
             <span className="header-feedback-label">Feedback</span>
           </button>
+
+          {!session && (
+            <div className="header-signin-wrap">
+              <button
+                type="button"
+                className="header-signin-btn"
+                onClick={() => goToAuth('sync')}
+                title="Sign in to save your timetable"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                  <polyline points="10 17 15 12 10 7"></polyline>
+                  <line x1="15" y1="12" x2="3" y2="12"></line>
+                </svg>
+                <span>Sign in</span>
+              </button>
+
+              {!signInHintDismissed && !menuOpen && (
+                <div className="signin-callout" role="note" aria-label="Sign in to save your timetable">
+                  <div
+                    className="signin-callout-bubble"
+                    onClick={() => goToAuth('sync')}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') goToAuth('sync'); }}
+                  >
+                    <span>Sign in to save your timetable</span>
+                    <button
+                      type="button"
+                      className="signin-callout-close"
+                      aria-label="Dismiss sign in tip"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSignInHintDismissed(true);
+                        try {
+                          window.sessionStorage.setItem('studystack_signin_hint_dismissed', '1');
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <svg
+                    className="signin-callout-arrow"
+                    viewBox="0 0 54 44"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M4 34 C16 38, 32 34, 34 22 C35 15, 29 12, 26 17 C23 22, 31 26, 39 18 C43 14, 46 9, 46 4"
+                      stroke="currentColor"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M39 9 L46 3 L51 11"
+                      stroke="currentColor"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="user-menu-wrap" ref={menuRef}>
             <button
               type="button"
@@ -3816,15 +4056,17 @@ function App() {
               {records.length > 0 ? (
                 selectedSemester ? (
                   activeTab === 'list' ? (
-                    <ClassListView
-                      allEvents={baseEvents}
-                      events={events}
-                      clashingEventIds={clashingEventIds}
-                      selectedModuleFilter={selectedModuleFilter}
-                      onSelectModuleFilter={setSelectedModuleFilter}
-                      onInspectEvent={setSelectedEvent}
-                      selectedSemester={selectedSemester}
-                    />
+                    <Suspense fallback={<PageFallback />}>
+                      <ClassListView
+                        allEvents={baseEvents}
+                        events={events}
+                        clashingEventIds={clashingEventIds}
+                        selectedModuleFilter={selectedModuleFilter}
+                        onSelectModuleFilter={setSelectedModuleFilter}
+                        onInspectEvent={setSelectedEvent}
+                        selectedSemester={selectedSemester}
+                      />
+                    </Suspense>
                   ) : (
                   <div className="timetable-board">
                     <div className="timetable-grid">
@@ -4256,19 +4498,31 @@ function App() {
         </div>
 
       <EventInspector event={selectedEvent} onClose={() => setSelectedEvent(null)} />
-      <FriendsModal share={share} />
-      <PortalGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
-      <GroupsSignUpModal
-        open={groupsModalOpen}
-        onClose={() => setGroupsModalOpen(false)}
-        mode={modalMode}
-        semester={modalSemester}
-        units={activeModalUnits}
-        selectedGroups={selectedGroups}
-        lockedGroups={lockedGroups}
-        moduleThemesMap={moduleThemesMap}
-        onApply={handleApplyGroupsModal}
-      />
+      {share.open && (
+        <Suspense fallback={null}>
+          <FriendsModal share={share} />
+        </Suspense>
+      )}
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <PortalGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+        </Suspense>
+      )}
+      {groupsModalOpen && (
+        <Suspense fallback={null}>
+          <GroupsSignUpModal
+            open={groupsModalOpen}
+            onClose={() => setGroupsModalOpen(false)}
+            mode={modalMode}
+            semester={modalSemester}
+            units={activeModalUnits}
+            selectedGroups={selectedGroups}
+            lockedGroups={lockedGroups}
+            moduleThemesMap={moduleThemesMap}
+            onApply={handleApplyGroupsModal}
+          />
+        </Suspense>
+      )}
       <GeneratingOverlay
         show={Boolean(busyLabel)}
         label={busyLabel}

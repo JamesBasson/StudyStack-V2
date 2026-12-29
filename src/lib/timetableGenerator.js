@@ -595,6 +595,209 @@ function computeCoreStats(currentMeetings) {
  * skip the whole subtree instead of enumerating it leaf by leaf.
  * Returns <0 if `a` should rank before `b` (a is better).
  */
+const ALL_DAY_INDEX = {
+  Monday: 0,
+  Tuesday: 1,
+  Wednesday: 2,
+  Thursday: 3,
+  Friday: 4,
+  Saturday: 5,
+  Sunday: 6,
+};
+
+const NUM_ALL_DAYS = 7;
+
+/**
+ * Precomputes fast numeric metadata for an option once so hot search loops
+ * never allocate arrays/objects, scan strings, or re-derive meeting metrics.
+ */
+function prepareOptionMeta(opt) {
+  const meetings = opt.meetings || [];
+  const count = meetings.length;
+  const dayCounts = [0, 0, 0, 0, 0];
+  const mDay = new Int8Array(count);
+  const mStart = new Int32Array(count);
+  const mEnd = new Int32Array(count);
+  const enriched = new Array(count);
+  const sigParts = new Array(count);
+
+  let startSum = 0;
+  let fridayEnd = 0;
+
+  for (let i = 0; i < count; i++) {
+    const m = meetings[i];
+    const dIdx = ALL_DAY_INDEX[m.day] !== undefined ? ALL_DAY_INDEX[m.day] : -1;
+    const s = m.startMinutes || 0;
+    const e = m.endMinutes || (s + (m.durationMinutes || 50));
+
+    mDay[i] = dIdx;
+    mStart[i] = s;
+    mEnd[i] = e;
+    startSum += s;
+
+    if (dIdx >= 0 && dIdx < 5) {
+      dayCounts[dIdx]++;
+      if (dIdx === 4 && e > fridayEnd) fridayEnd = e;
+    }
+
+    sigParts[i] = `${dIdx}:${s}-${e}`;
+    enriched[i] = {
+      ...m,
+      endMinutes: e,
+      module: opt.module,
+      activity: opt.activity,
+      period: opt.period,
+      group: opt.group,
+    };
+  }
+
+  sigParts.sort();
+  opt._mCount = count;
+  opt._mDay = mDay;
+  opt._mStart = mStart;
+  opt._mEnd = mEnd;
+  opt._dayCounts = dayCounts;
+  opt._startSum = startSum;
+  opt._avgStart = count > 0 ? startSum / count : 0;
+  opt._fridayEnd = fridayEnd;
+  opt._fridayCount = dayCounts[4];
+  opt._enrichedMeetings = enriched;
+  opt._timeSignature = sigParts.join('|');
+  return opt;
+}
+
+function optionsOverlap(a, b) {
+  const lenA = a._mCount;
+  const lenB = b._mCount;
+  for (let i = 0; i < lenA; i++) {
+    const dA = a._mDay[i];
+    if (dA < 0) continue;
+    const sA = a._mStart[i];
+    const eA = a._mEnd[i];
+    for (let j = 0; j < lenB; j++) {
+      if (b._mDay[j] === dA && sA < b._mEnd[j] && b._mStart[j] < eA) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function optionPairClashStats(a, b) {
+  let count = 0;
+  let minutes = 0;
+  const lenA = a._mCount;
+  const lenB = b._mCount;
+  for (let i = 0; i < lenA; i++) {
+    const dA = a._mDay[i];
+    if (dA < 0) continue;
+    const sA = a._mStart[i];
+    const eA = a._mEnd[i];
+    for (let j = 0; j < lenB; j++) {
+      if (b._mDay[j] === dA && sA < b._mEnd[j] && b._mStart[j] < eA) {
+        count++;
+        const start = sA > b._mStart[j] ? sA : b._mStart[j];
+        const end = eA < b._mEnd[j] ? eA : b._mEnd[j];
+        if (end > start) minutes += end - start;
+      }
+    }
+  }
+  return { count, minutes };
+}
+
+function prepareDecisionUnits(decisionUnits, deduplicate = true) {
+  return decisionUnits.map((unit) => {
+    const prepared = unit.options.map((opt) => prepareOptionMeta({ ...opt }));
+    if (!deduplicate || prepared.length <= 1) {
+      return { ...unit, options: prepared };
+    }
+    const seen = new Set();
+    const unique = [];
+    for (let i = 0; i < prepared.length; i++) {
+      const opt = prepared[i];
+      if (!seen.has(opt._timeSignature)) {
+        seen.add(opt._timeSignature);
+        unique.push(opt);
+      }
+    }
+    return { ...unit, options: unique };
+  });
+}
+
+/**
+ * Iterative unit propagation (general CSP arc/node consistency):
+ * Any option that clashes with a forced single-option unit can never be part
+ * of a zero-clash schedule, and shrinking a unit to 1 option propagates further.
+ * If any unit's domain becomes empty, a clash-free timetable is provably
+ * impossible without exploring a single search node.
+ */
+function propagateForcedUnits(units) {
+  const working = units.map((u) => ({ ...u, options: u.options.slice() }));
+  const fixedApplied = new Uint8Array(working.length);
+  let changed = true;
+
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < working.length; i++) {
+      if (fixedApplied[i] || working[i].options.length !== 1) continue;
+      fixedApplied[i] = 1;
+      const forcedOpt = working[i].options[0];
+
+      for (let j = 0; j < working.length; j++) {
+        if (i === j || working[j].options.length === 0) continue;
+        const filtered = working[j].options.filter((opt) => !optionsOverlap(forcedOpt, opt));
+        if (filtered.length === 0) {
+          return { feasible: false, units: working };
+        }
+        if (filtered.length < working[j].options.length) {
+          working[j].options = filtered;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return { feasible: true, units: working };
+}
+
+/**
+ * General MRV + conflict-degree unit ordering:
+ * Fewest options first (fail-first), breaking ties by units whose options
+ * overlap most frequently with other units so clashes are pruned near the root.
+ */
+function orderSearchUnits(units) {
+  const n = units.length;
+  if (n <= 1) return units.slice();
+
+  const degrees = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const optsA = units[i].options;
+    if (optsA.length <= 1) continue;
+    let conflicts = 0;
+    let comparisons = 0;
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const optsB = units[j].options;
+      for (let a = 0; a < optsA.length; a++) {
+        for (let b = 0; b < optsB.length; b++) {
+          comparisons++;
+          if (optionsOverlap(optsA[a], optsB[b])) conflicts++;
+        }
+      }
+    }
+    degrees[i] = comparisons > 0 ? conflicts / comparisons : 0;
+  }
+
+  const indices = Array.from({ length: n }, (_, i) => i);
+  indices.sort((a, b) => {
+    const lenDiff = units[a].options.length - units[b].options.length;
+    if (lenDiff !== 0) return lenDiff;
+    return degrees[b] - degrees[a];
+  });
+
+  return indices.map((idx) => units[idx]);
+}
+
 function getFreeDayScore(sol) {
   if (sol.freeDays.includes('Friday')) return 100;
   if (sol.freeDays.includes('Monday')) return 90;
@@ -605,13 +808,26 @@ function getFreeDayScore(sol) {
   return 20;
 }
 
+function getFreeDayScoreFromCounts(c0, c1, c2, c3, c4, freeDaysCount, lightestDaySessions) {
+  if (freeDaysCount > 0) {
+    if (c4 === 0) return 100;
+    if (c0 === 0) return 90;
+    return 80;
+  }
+  if (c4 === lightestDaySessions) return 50;
+  if (c0 === lightestDaySessions) return 40;
+  if (c2 === lightestDaySessions) return 30;
+  return 20;
+}
+
 function compareCoreStats(a, b, normPreference) {
   if (normPreference === 'free_day') {
     if (b.freeDaysCount !== a.freeDaysCount) return b.freeDaysCount - a.freeDaysCount;
     if (a.lightestDaySessions !== b.lightestDaySessions) return a.lightestDaySessions - b.lightestDaySessions;
 
-    const scoreDiff = getFreeDayScore(b) - getFreeDayScore(a);
-    if (scoreDiff !== 0) return scoreDiff;
+    const scoreA = a.dayScore !== undefined ? a.dayScore : getFreeDayScore(a);
+    const scoreB = b.dayScore !== undefined ? b.dayScore : getFreeDayScore(b);
+    if (scoreB !== scoreA) return scoreB - scoreA;
 
     return a.avgStartMinutes - b.avgStartMinutes;
   }
@@ -757,39 +973,130 @@ function greedyClashAssignment(orderedUnits, normPreference, targetFreeDay = nul
 
 /**
  * Finds best-effort assignment when 0 zero-clash solutions exist.
- * Warm-starts with greedy passes, then runs bounded branch-and-bound to genuinely
- * minimize total clash count and overlapping minutes (breaking ties by preference).
+ * Deduplicates identical-time options, warm-starts with greedy passes, and runs
+ * bounded branch-and-bound with same-day overlap arrays and an admissible
+ * fixed-unit clash lower bound.
  */
 function findMinimumClashAssignment(decisionUnits, normPreference) {
-  const MIN_CLASH_NODE_BUDGET = 150000;
+  const MIN_CLASH_NODE_BUDGET = 250000;
   const MIN_CLASH_TIME_MS = 1200;
-  const searchUnits = [...decisionUnits].sort((a, b) => a.options.length - b.options.length);
 
-  // Warm-start with two greedy orderings so our upper bound is tight from the start.
-  const greedyOriginal = greedyClashAssignment(decisionUnits, normPreference, null, false);
+  const dedupedUnits = prepareDecisionUnits(decisionUnits, true);
+  const searchUnits = orderSearchUnits(dedupedUnits);
+
+  // Warm-start with original and MRV+degree greedy orderings.
+  const greedyOriginal = greedyClashAssignment(dedupedUnits, normPreference, null, false);
   const greedyConstrained = greedyClashAssignment(searchUnits, normPreference, null, false);
-  let best =
-    greedyConstrained.totalClashes < greedyOriginal.totalClashes ||
-    (greedyConstrained.totalClashes === greedyOriginal.totalClashes &&
-      greedyConstrained.totalClashMinutes < greedyOriginal.totalClashMinutes)
-      ? {
-          options: greedyConstrained.chosenOptions,
-          clashCount: greedyConstrained.totalClashes,
-          clashMinutes: greedyConstrained.totalClashMinutes,
-          core: computeCoreStats(greedyConstrained.chosenMeetings)
+  const pickBetterGreedy = (g1, g2) => {
+    if (g2.totalClashes < g1.totalClashes) return g2;
+    if (g2.totalClashes === g1.totalClashes && g2.totalClashMinutes < g1.totalClashMinutes) return g2;
+    return g1;
+  };
+  const initGreedy = pickBetterGreedy(greedyOriginal, greedyConstrained);
+  let best = {
+    options: initGreedy.chosenOptions,
+    clashCount: initGreedy.totalClashes,
+    clashMinutes: initGreedy.totalClashMinutes,
+    core: computeCoreStats(initGreedy.chosenMeetings),
+  };
+
+  // Precompute forced-unit (single-option) prefix length and an admissible
+  // remaining clash lower bound against those fixed units for indices >= F.
+  const unitCount = searchUnits.length;
+  let fixedCount = 0;
+  while (fixedCount < unitCount && searchUnits[fixedCount].options.length === 1) {
+    fixedCount++;
+  }
+
+  const fixedOpts = searchUnits.slice(0, fixedCount).map((u) => u.options[0]);
+  const remFixedClashBound = new Int32Array(unitCount + 1);
+  const remFixedMinBound = new Int32Array(unitCount + 1);
+  if (fixedCount > 0) {
+    for (let i = unitCount - 1; i >= fixedCount; i--) {
+      let minC = Infinity;
+      let minM = Infinity;
+      const opts = searchUnits[i].options;
+      for (let oi = 0; oi < opts.length; oi++) {
+        let cSum = 0;
+        let mSum = 0;
+        for (let fi = 0; fi < fixedOpts.length; fi++) {
+          const stats = optionPairClashStats(opts[oi], fixedOpts[fi]);
+          cSum += stats.count;
+          mSum += stats.minutes;
         }
-      : {
-          options: greedyOriginal.chosenOptions,
-          clashCount: greedyOriginal.totalClashes,
-          clashMinutes: greedyOriginal.totalClashMinutes,
-          core: computeCoreStats(greedyOriginal.chosenMeetings)
-        };
+        if (cSum < minC) {
+          minC = cSum;
+          minM = mSum;
+        } else if (cSum === minC && mSum < minM) {
+          minM = mSum;
+        }
+      }
+      remFixedClashBound[i] = remFixedClashBound[i + 1] + (minC === Infinity ? 0 : minC);
+      remFixedMinBound[i] = remFixedMinBound[i + 1] + (minM === Infinity ? 0 : minM);
+    }
+  }
 
   const startTime = performance.now();
   let nodes = 0;
   let stopped = false;
-  const currentOptions = [];
-  const currentMeetings = [];
+
+  const dayStarts = Array.from({ length: NUM_ALL_DAYS }, () => []);
+  const dayEnds = Array.from({ length: NUM_ALL_DAYS }, () => []);
+  const dayMeetingCounts = [0, 0, 0, 0, 0];
+  let curStartSum = 0;
+  let curMeetingCount = 0;
+  let curFridayEnd = 0;
+  const currentOptions = new Array(unitCount);
+
+  function calcAddedClashes(opt) {
+    let addedClashes = 0;
+    let addedMinutes = 0;
+    const len = opt._mCount;
+    for (let i = 0; i < len; i++) {
+      const d = opt._mDay[i];
+      if (d < 0) continue;
+      const s1 = opt._mStart[i];
+      const e1 = opt._mEnd[i];
+      const ds = dayStarts[d];
+      const de = dayEnds[d];
+      for (let j = 0; j < ds.length; j++) {
+        if (s1 < de[j] && ds[j] < e1) {
+          addedClashes++;
+          const st = s1 > ds[j] ? s1 : ds[j];
+          const en = e1 < de[j] ? e1 : de[j];
+          if (en > st) addedMinutes += en - st;
+        }
+      }
+    }
+    return { addedClashes, addedMinutes };
+  }
+
+  function buildLeafCore() {
+    const c0 = dayMeetingCounts[0];
+    const c1 = dayMeetingCounts[1];
+    const c2 = dayMeetingCounts[2];
+    const c3 = dayMeetingCounts[3];
+    const c4 = dayMeetingCounts[4];
+    let freeDaysCount = 0;
+    if (c0 === 0) freeDaysCount++;
+    if (c1 === 0) freeDaysCount++;
+    if (c2 === 0) freeDaysCount++;
+    if (c3 === 0) freeDaysCount++;
+    if (c4 === 0) freeDaysCount++;
+    let lightestDaySessions = c0;
+    if (c1 < lightestDaySessions) lightestDaySessions = c1;
+    if (c2 < lightestDaySessions) lightestDaySessions = c2;
+    if (c3 < lightestDaySessions) lightestDaySessions = c3;
+    if (c4 < lightestDaySessions) lightestDaySessions = c4;
+    return {
+      freeDaysCount,
+      lightestDaySessions,
+      dayScore: getFreeDayScoreFromCounts(c0, c1, c2, c3, c4, freeDaysCount, lightestDaySessions),
+      avgStartMinutes: curMeetingCount > 0 ? curStartSum / curMeetingCount : 0,
+      fridayEndMinutes: curFridayEnd,
+      fridaySessionsCount: c4,
+    };
+  }
 
   function dfs(unitIndex, curClashes, curMinutes) {
     if (stopped) return;
@@ -799,8 +1106,16 @@ function findMinimumClashAssignment(decisionUnits, normPreference) {
       return;
     }
 
-    if (unitIndex === searchUnits.length) {
-      const core = computeCoreStats(currentMeetings);
+    if (unitIndex >= fixedCount) {
+      const lbClashes = curClashes + remFixedClashBound[unitIndex];
+      if (lbClashes > best.clashCount) return;
+      if (lbClashes === best.clashCount && curMinutes + remFixedMinBound[unitIndex] > best.clashMinutes) return;
+    } else if (curClashes > best.clashCount || (curClashes === best.clashCount && curMinutes > best.clashMinutes)) {
+      return;
+    }
+
+    if (unitIndex === unitCount) {
+      const core = buildLeafCore();
       const isBetter =
         curClashes < best.clashCount ||
         (curClashes === best.clashCount && curMinutes < best.clashMinutes) ||
@@ -813,34 +1128,33 @@ function findMinimumClashAssignment(decisionUnits, normPreference) {
           options: currentOptions.slice(),
           clashCount: curClashes,
           clashMinutes: curMinutes,
-          core
+          core,
         };
       }
       return;
     }
 
     const unit = searchUnits[unitIndex];
-    const scoredOptions = unit.options.map((opt) => {
-      let addedClashes = 0;
-      let addedMinutes = 0;
-      for (let i = 0; i < opt.meetings.length; i++) {
-        const m1 = opt.meetings[i];
-        for (let j = 0; j < currentMeetings.length; j++) {
-          const m2 = currentMeetings[j];
-          if (doMeetingsOverlap(m1, m2)) {
-            addedClashes++;
-            addedMinutes += getOverlapMinutes(m1, m2);
-          }
-        }
-      }
-      return { opt, addedClashes, addedMinutes };
-    });
+    const opts = unit.options;
+    const scoredOptions = new Array(opts.length);
+    for (let i = 0; i < opts.length; i++) {
+      const opt = opts[i];
+      const { addedClashes, addedMinutes } = calcAddedClashes(opt);
+      scoredOptions[i] = { opt, addedClashes, addedMinutes };
+    }
 
-    scoredOptions.sort((a, b) => {
-      if (a.addedClashes !== b.addedClashes) return a.addedClashes - b.addedClashes;
-      if (a.addedMinutes !== b.addedMinutes) return a.addedMinutes - b.addedMinutes;
-      return (a.opt._avgStart || 0) - (b.opt._avgStart || 0);
-    });
+    if (scoredOptions.length > 1) {
+      scoredOptions.sort((a, b) => {
+        if (a.addedClashes !== b.addedClashes) return a.addedClashes - b.addedClashes;
+        if (a.addedMinutes !== b.addedMinutes) return a.addedMinutes - b.addedMinutes;
+        if (normPreference === 'afternoon') return b.opt._avgStart - a.opt._avgStart;
+        if (normPreference === 'early_friday') return a.opt._fridayEnd - b.opt._fridayEnd || a.opt._avgStart - b.opt._avgStart;
+        return a.opt._avgStart - b.opt._avgStart;
+      });
+    }
+
+    const nextRemBound = unitIndex + 1 >= fixedCount ? remFixedClashBound[unitIndex + 1] : 0;
+    const nextRemMinBound = unitIndex + 1 >= fixedCount ? remFixedMinBound[unitIndex + 1] : 0;
 
     for (let i = 0; i < scoredOptions.length; i++) {
       if (stopped) return;
@@ -848,19 +1162,46 @@ function findMinimumClashAssignment(decisionUnits, normPreference) {
       const nextClashes = curClashes + addedClashes;
       const nextMinutes = curMinutes + addedMinutes;
 
-      if (nextClashes > best.clashCount) continue;
-      if (nextClashes === best.clashCount && nextMinutes > best.clashMinutes) continue;
+      if (nextClashes + nextRemBound > best.clashCount) continue;
+      if (nextClashes + nextRemBound === best.clashCount && nextMinutes + nextRemMinBound > best.clashMinutes) continue;
 
-      const startLen = currentMeetings.length;
-      for (let k = 0; k < opt.meetings.length; k++) {
-        currentMeetings.push(opt.meetings[k]);
+      const mCount = opt._mCount;
+      for (let k = 0; k < mCount; k++) {
+        const d = opt._mDay[k];
+        if (d >= 0) {
+          dayStarts[d].push(opt._mStart[k]);
+          dayEnds[d].push(opt._mEnd[k]);
+        }
       }
-      currentOptions.push(opt);
+      const prevFriEnd = curFridayEnd;
+      if (opt._fridayEnd > curFridayEnd) curFridayEnd = opt._fridayEnd;
+      curStartSum += opt._startSum;
+      curMeetingCount += mCount;
+      const dc = opt._dayCounts;
+      dayMeetingCounts[0] += dc[0];
+      dayMeetingCounts[1] += dc[1];
+      dayMeetingCounts[2] += dc[2];
+      dayMeetingCounts[3] += dc[3];
+      dayMeetingCounts[4] += dc[4];
+      currentOptions[unitIndex] = opt;
 
       dfs(unitIndex + 1, nextClashes, nextMinutes);
 
-      currentOptions.pop();
-      currentMeetings.length = startLen;
+      dayMeetingCounts[0] -= dc[0];
+      dayMeetingCounts[1] -= dc[1];
+      dayMeetingCounts[2] -= dc[2];
+      dayMeetingCounts[3] -= dc[3];
+      dayMeetingCounts[4] -= dc[4];
+      curMeetingCount -= mCount;
+      curStartSum -= opt._startSum;
+      curFridayEnd = prevFriEnd;
+      for (let k = mCount - 1; k >= 0; k--) {
+        const d = opt._mDay[k];
+        if (d >= 0) {
+          dayStarts[d].pop();
+          dayEnds[d].pop();
+        }
+      }
     }
   }
 
@@ -874,11 +1215,12 @@ function findMinimumClashAssignment(decisionUnits, normPreference) {
  * (e.g. Early Friday or a Free Day), even if it produces more clashes than the minimum.
  */
 function findPreferenceOverrideAssignment(decisionUnits, normPreference) {
-  const searchUnits = [...decisionUnits].sort((a, b) => a.options.length - b.options.length);
+  const dedupedUnits = prepareDecisionUnits(decisionUnits, true);
+  const searchUnits = orderSearchUnits(dedupedUnits);
 
   if (normPreference === 'free_day') {
     let bestReport = null;
-    // Try keeping each weekday free (preferring Friday/Monday on ties) and pick the best result.
+    // Try keeping each weekday free (preferring Friday/Monday/Wednesday on ties) and pick the best result.
     const dayPriority = ['Friday', 'Monday', 'Wednesday', 'Thursday', 'Tuesday'];
     for (const day of dayPriority) {
       const candidate = greedyClashAssignment(searchUnits, 'free_day', day, true);
@@ -889,8 +1231,12 @@ function findPreferenceOverrideAssignment(decisionUnits, normPreference) {
       }
       const better =
         report.freeDaysCount > bestReport.freeDaysCount ||
-        (report.freeDaysCount === bestReport.freeDaysCount && report.clashCount < bestReport.clashCount) ||
+        (report.freeDaysCount === bestReport.freeDaysCount && report.lightestDaySessions < bestReport.lightestDaySessions) ||
         (report.freeDaysCount === bestReport.freeDaysCount &&
+          report.lightestDaySessions === bestReport.lightestDaySessions &&
+          report.clashCount < bestReport.clashCount) ||
+        (report.freeDaysCount === bestReport.freeDaysCount &&
+          report.lightestDaySessions === bestReport.lightestDaySessions &&
           report.clashCount === bestReport.clashCount &&
           report.totalClashMinutes < bestReport.totalClashMinutes);
       if (better) bestReport = report;
@@ -898,7 +1244,7 @@ function findPreferenceOverrideAssignment(decisionUnits, normPreference) {
     return bestReport;
   }
 
-  const g1 = greedyClashAssignment(decisionUnits, normPreference, null, true);
+  const g1 = greedyClashAssignment(dedupedUnits, normPreference, null, true);
   const g2 = greedyClashAssignment(searchUnits, normPreference, null, true);
   const r1 = buildClashReport(g1.chosenOptions, normPreference);
   const r2 = buildClashReport(g2.chosenOptions, normPreference);
@@ -1020,40 +1366,34 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
 
   const searchStartTime = performance.now();
 
-  // Pre-calculate per-option metadata once to avoid heavy allocations during search
-  const DAY_INDEX = { Monday: 0, Tuesday: 1, Wednesday: 2, Thursday: 3, Friday: 4 };
-  for (const unit of decisionUnits) {
-    for (const opt of unit.options) {
-      const dayCounts = [0, 0, 0, 0, 0];
-      for (let i = 0; i < opt.meetings.length; i++) {
-        const idx = DAY_INDEX[opt.meetings[i].day];
-        if (idx !== undefined) dayCounts[idx]++;
-      }
-      opt._dayCounts = dayCounts;
-      const totalStart = opt.meetings.reduce((s, m) => s + m.startMinutes, 0);
-      opt._avgStart = opt.meetings.length ? totalStart / opt.meetings.length : 0;
-    }
-  }
-
-  const usesDynamicOrdering = normPreference === 'free_day';
-  const searchUnits = [...decisionUnits]
-    .sort((a, b) => a.options.length - b.options.length)
-    .map(unit => {
-      if (usesDynamicOrdering) return unit;
-      const options = [...unit.options].sort(
-        (a, b) => scoreOptionForOrdering(a, 0) - scoreOptionForOrdering(b, 0)
-      );
-      return { ...unit, options };
-    });
-
-  // Suffix minimums: remainingMinMeetings[i][d] is the smallest total number
-  // of meetings that units i..n-1 MUST place on weekday d (0=Mon..4=Fri).
-  // Used for exact, provably admissible free_day branch-and-bound pruning and
-  // for day-load-aware option ordering even when all 5 weekdays are non-empty.
+  // Precompute metadata, deduplicate identical-time options (preserves exact
+  // optimality and locked groups), propagate forced single-option units, and
+  // order by MRV + conflict degree (general CSP fail-first ordering).
+  const preparedUnits = prepareDecisionUnits(decisionUnits, true);
+  const propagated = propagateForcedUnits(preparedUnits);
+  const searchUnits = orderSearchUnits(propagated.units);
   const unitCount = searchUnits.length;
+  const usesDynamicOrdering = normPreference === 'free_day';
+
+  // Suffix bounds across units i..n-1 — 100% general and provably admissible.
   const remainingMinMeetings = Array.from({ length: unitCount + 1 }, () => [0, 0, 0, 0, 0]);
+  const remMinFridayEnd = new Int32Array(unitCount + 1);
+  const remMinFridayCount = new Int32Array(unitCount + 1);
+  const remMinStartSum = new Float64Array(unitCount + 1);
+  const remMaxStartSum = new Float64Array(unitCount + 1);
+  const remMinCount = new Int32Array(unitCount + 1);
+  const remMaxCount = new Int32Array(unitCount + 1);
+  let hasVariableMeetingCount = false;
+
   for (let i = unitCount - 1; i >= 0; i--) {
     const opts = searchUnits[i].options;
+    let unitMinFriEnd = Infinity;
+    let unitMinFriCount = Infinity;
+    let unitMinStart = Infinity;
+    let unitMaxStart = -Infinity;
+    let unitMinCnt = Infinity;
+    let unitMaxCnt = -Infinity;
+
     for (let d = 0; d < 5; d++) {
       let minForUnit = Infinity;
       for (let j = 0; j < opts.length; j++) {
@@ -1062,6 +1402,74 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
       }
       remainingMinMeetings[i][d] = remainingMinMeetings[i + 1][d] + (minForUnit === Infinity ? 0 : minForUnit);
     }
+
+    for (let j = 0; j < opts.length; j++) {
+      const o = opts[j];
+      if (o._fridayEnd < unitMinFriEnd) unitMinFriEnd = o._fridayEnd;
+      if (o._fridayCount < unitMinFriCount) unitMinFriCount = o._fridayCount;
+      if (o._startSum < unitMinStart) unitMinStart = o._startSum;
+      if (o._startSum > unitMaxStart) unitMaxStart = o._startSum;
+      if (o._mCount < unitMinCnt) unitMinCnt = o._mCount;
+      if (o._mCount > unitMaxCnt) unitMaxCnt = o._mCount;
+    }
+
+    if (unitMinCnt !== unitMaxCnt) hasVariableMeetingCount = true;
+
+    remMinFridayEnd[i] = Math.max(remMinFridayEnd[i + 1], unitMinFriEnd === Infinity ? 0 : unitMinFriEnd);
+    remMinFridayCount[i] = remMinFridayCount[i + 1] + (unitMinFriCount === Infinity ? 0 : unitMinFriCount);
+    remMinStartSum[i] = remMinStartSum[i + 1] + (unitMinStart === Infinity ? 0 : unitMinStart);
+    remMaxStartSum[i] = remMaxStartSum[i + 1] + (unitMaxStart === -Infinity ? 0 : unitMaxStart);
+    remMinCount[i] = remMinCount[i + 1] + (unitMinCnt === Infinity ? 0 : unitMinCnt);
+    remMaxCount[i] = remMaxCount[i + 1] + (unitMaxCnt === -Infinity ? 0 : unitMaxCnt);
+  }
+
+  // Lazy linear-slack suffix arrays for variable meeting-count avgStart bounds.
+  // Only recomputed when the threshold T (worstKept.avgStartMinutes) tightens.
+  let slackMinThreshold = -Infinity;
+  let slackMaxThreshold = Infinity;
+  const remMinSlack = hasVariableMeetingCount ? new Float64Array(unitCount + 1) : null;
+  const remMaxSlack = hasVariableMeetingCount ? new Float64Array(unitCount + 1) : null;
+
+  function canBeatMinAvg(unitIndex, curSum, curCnt, targetAvg) {
+    if (!hasVariableMeetingCount) {
+      const totalCnt = curCnt + remMinCount[unitIndex];
+      if (totalCnt === 0) return true;
+      return (curSum + remMinStartSum[unitIndex]) / totalCnt <= targetAvg + 1e-9;
+    }
+    if (slackMinThreshold !== targetAvg) {
+      slackMinThreshold = targetAvg;
+      for (let i = unitCount - 1; i >= 0; i--) {
+        const opts = searchUnits[i].options;
+        let minS = Infinity;
+        for (let j = 0; j < opts.length; j++) {
+          const val = opts[j]._startSum - targetAvg * opts[j]._mCount;
+          if (val < minS) minS = val;
+        }
+        remMinSlack[i] = remMinSlack[i + 1] + (minS === Infinity ? 0 : minS);
+      }
+    }
+    return curSum - targetAvg * curCnt + remMinSlack[unitIndex] <= 1e-9;
+  }
+
+  function canBeatMaxAvg(unitIndex, curSum, curCnt, targetAvg) {
+    if (!hasVariableMeetingCount) {
+      const totalCnt = curCnt + remMaxCount[unitIndex];
+      if (totalCnt === 0) return true;
+      return (curSum + remMaxStartSum[unitIndex]) / totalCnt >= targetAvg - 1e-9;
+    }
+    if (slackMaxThreshold !== targetAvg) {
+      slackMaxThreshold = targetAvg;
+      for (let i = unitCount - 1; i >= 0; i--) {
+        const opts = searchUnits[i].options;
+        let maxS = -Infinity;
+        for (let j = 0; j < opts.length; j++) {
+          const val = opts[j]._startSum - targetAvg * opts[j]._mCount;
+          if (val > maxS) maxS = val;
+        }
+        remMaxSlack[i] = remMaxSlack[i + 1] + (maxS === -Infinity ? 0 : maxS);
+      }
+    }
+    return curSum - targetAvg * curCnt + remMaxSlack[unitIndex] >= -1e-9;
   }
 
   function computeFreeDayBounds(curCounts, remMin) {
@@ -1100,27 +1508,17 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
   }
 
   function scoreOptionForOrdering(option, unitIndex) {
-    const meetings = option.meetings;
-    const avgStart = option._avgStart !== undefined
-      ? option._avgStart
-      : (meetings.reduce((s, m) => s + m.startMinutes, 0) / (meetings.length || 1));
+    const avgStart = option._avgStart;
 
     if (normPreference === 'afternoon') {
       return -avgStart;
     }
 
     if (normPreference === 'early_friday') {
-      const fridayMeetings = meetings.filter(m => m.day === 'Friday');
-      if (fridayMeetings.length === 0) return -1; // doesn't touch Friday at all — best case
-      return Math.max(...fridayMeetings.map(m => m.endMinutes));
+      return option._fridayEnd * 10000 + option._fridayCount * 100 + avgStart / 1440;
     }
 
     if (normPreference === 'free_day') {
-      // Score each option by the best-possible outcome it leaves achievable
-      // (max free days, then fewest meetings on the lightest day, then
-      // preferred day tie-break). Unlike the old "newDays === 0" heuristic,
-      // this keeps protecting the lightest weekday (e.g. Wednesday) even
-      // when every weekday already has at least one forced lecture.
       const remAfter = remainingMinMeetings[unitIndex + 1];
       const optCounts = option._dayCounts;
       const a0 = dayMeetingCounts[0] + optCounts[0] + remAfter[0];
@@ -1154,8 +1552,6 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
         else afterDayScore = 20;
       }
 
-      // Secondary tie-break: avoid adding classes to the lightest/empty days
-      // and prefer stacking onto days that are already busy.
       const afterArr = [a0, a1, a2, a3, a4];
       let spreadPenalty = 0;
       for (let d = 0; d < 5; d++) {
@@ -1178,28 +1574,85 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
     return avgStart;
   }
 
-  // Bounded, always-sorted (best-first) list of the best `maxSolutionsToKeep`
-  // solutions seen so far, by compareCoreStats(). Unlike the old unbounded
-  // array, this costs the same small, fixed amount of memory regardless of
-  // how many valid combinations exist in total, and never itself decides
-  // when to stop searching — only NODE_BUDGET / TIME_BUDGET_MS do that now.
+  // Pre-sort options once for static-ordering modes (morning, afternoon, early_friday).
+  if (!usesDynamicOrdering) {
+    for (let i = 0; i < unitCount; i++) {
+      searchUnits[i].options.sort((a, b) => scoreOptionForOrdering(a, 0) - scoreOptionForOrdering(b, 0));
+    }
+  }
+
   const topSolutions = [];
   let validLeavesFound = 0;
-  const clashTracker = [];
   let nodesVisited = 0;
   let searchLimited = false;
 
-  function considerLeafSolution(meetings, assignment) {
+  // Reusable per-day numeric interval arrays (zero allocation per node).
+  const dayStarts = Array.from({ length: NUM_ALL_DAYS }, () => []);
+  const dayEnds = Array.from({ length: NUM_ALL_DAYS }, () => []);
+  const dayMeetingCounts = [0, 0, 0, 0, 0];
+  const currentAssignment = new Array(unitCount);
+  let curStartSum = 0;
+  let curMeetingCount = 0;
+  let curFridayEnd = 0;
+
+  function buildLeafCoreStats() {
+    const c0 = dayMeetingCounts[0];
+    const c1 = dayMeetingCounts[1];
+    const c2 = dayMeetingCounts[2];
+    const c3 = dayMeetingCounts[3];
+    const c4 = dayMeetingCounts[4];
+    let freeDaysCount = 0;
+    if (c0 === 0) freeDaysCount++;
+    if (c1 === 0) freeDaysCount++;
+    if (c2 === 0) freeDaysCount++;
+    if (c3 === 0) freeDaysCount++;
+    if (c4 === 0) freeDaysCount++;
+
+    let lightestDaySessions = c0;
+    if (c1 < lightestDaySessions) lightestDaySessions = c1;
+    if (c2 < lightestDaySessions) lightestDaySessions = c2;
+    if (c3 < lightestDaySessions) lightestDaySessions = c3;
+    if (c4 < lightestDaySessions) lightestDaySessions = c4;
+
+    return {
+      freeDaysCount,
+      lightestDaySessions,
+      dayScore: getFreeDayScoreFromCounts(c0, c1, c2, c3, c4, freeDaysCount, lightestDaySessions),
+      avgStartMinutes: curMeetingCount > 0 ? curStartSum / curMeetingCount : 0,
+      fridayEndMinutes: curFridayEnd,
+      fridaySessionsCount: c4,
+    };
+  }
+
+  function snapshotAssignmentMeetings(assignment) {
+    const meetings = [];
+    for (let i = 0; i < assignment.length; i++) {
+      const em = assignment[i]._enrichedMeetings;
+      for (let j = 0; j < em.length; j++) {
+        meetings.push(em[j]);
+      }
+    }
+    return meetings;
+  }
+
+  function considerLeafSolution() {
     validLeavesFound++;
-    const core = computeCoreStats(meetings);
+    if (maxSolutionsToKeep <= 0) return;
+    const core = buildLeafCoreStats();
 
     if (topSolutions.length < maxSolutionsToKeep) {
       let lo = 0, hi = topSolutions.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (compareCoreStats(core, topSolutions[mid].core, normPreference) < 0) hi = mid; else lo = mid + 1;
+        if (compareCoreStats(core, topSolutions[mid].core, normPreference) < 0) hi = mid;
+        else lo = mid + 1;
       }
-      topSolutions.splice(lo, 0, { core, assignment: assignment.slice(), meetings: meetings.slice() });
+      const assignmentCopy = currentAssignment.slice();
+      topSolutions.splice(lo, 0, {
+        core,
+        assignment: assignmentCopy,
+        meetings: snapshotAssignmentMeetings(assignmentCopy),
+      });
       return;
     }
 
@@ -1207,23 +1660,36 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
       let lo = 0, hi = topSolutions.length - 1;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (compareCoreStats(core, topSolutions[mid].core, normPreference) < 0) hi = mid; else lo = mid + 1;
+        if (compareCoreStats(core, topSolutions[mid].core, normPreference) < 0) hi = mid;
+        else lo = mid + 1;
       }
-      topSolutions.splice(lo, 0, { core, assignment: assignment.slice(), meetings: meetings.slice() });
+      const assignmentCopy = currentAssignment.slice();
+      topSolutions.splice(lo, 0, {
+        core,
+        assignment: assignmentCopy,
+        meetings: snapshotAssignmentMeetings(assignmentCopy),
+      });
       topSolutions.pop();
     }
   }
 
-  // Mutated in place (push/pop) instead of cloned at every recursive call.
-  // The old version spread these into new arrays on every successful branch,
-  // which costs O(depth) per node — with many decision units that dominates
-  // total search time. considerLeafSolution() already copies whatever it
-  // needs to keep before returning, so it's safe to keep mutating these
-  // arrays immediately afterward.
-  const currentAssignment = [];
-  const currentMeetings = [];
-
-  const dayMeetingCounts = [0, 0, 0, 0, 0];
+  function canOptionFit(opt) {
+    const count = opt._mCount;
+    for (let i = 0; i < count; i++) {
+      const d = opt._mDay[i];
+      if (d < 0) continue;
+      const ds = dayStarts[d];
+      const len = ds.length;
+      if (len === 0) continue;
+      const s = opt._mStart[i];
+      const e = opt._mEnd[i];
+      const de = dayEnds[d];
+      for (let j = 0; j < len; j++) {
+        if (s < de[j] && ds[j] < e) return false;
+      }
+    }
+    return true;
+  }
 
   function backtrack(unitIndex) {
     if (searchLimited) return;
@@ -1237,112 +1703,130 @@ export function generateTimetable(records, enrolledModules, preferenceMode = 'mo
       return;
     }
 
-    // Exact admissible branch-and-bound for free_day:
-    // Using current meeting counts + guaranteed minimum meetings from the
-    // remaining units, compute hard bounds on (freeDaysCount,
-    // lightestDaySessions, dayScore). Prune any branch that provably can't
-    // match our best tier so far (or beat the worst kept solution once top-K
-    // is full).
-    if (normPreference === 'free_day' && topSolutions.length > 0) {
-      const bounds = computeFreeDayBounds(dayMeetingCounts, remainingMinMeetings[unitIndex]);
-      if (topSolutions.length >= maxSolutionsToKeep) {
-        const worstKept = topSolutions[topSolutions.length - 1].core;
-        if (bounds.maxFreeDays < worstKept.freeDaysCount) return;
-        if (bounds.maxFreeDays === worstKept.freeDaysCount) {
-          if (bounds.minLightest > worstKept.lightestDaySessions) return;
+    // Exact admissible branch-and-bound pruning for EVERY preference mode.
+    if (topSolutions.length > 0) {
+      const isFull = topSolutions.length >= maxSolutionsToKeep;
+
+      if (normPreference === 'free_day') {
+        const bounds = computeFreeDayBounds(dayMeetingCounts, remainingMinMeetings[unitIndex]);
+        if (isFull) {
+          const worstKept = topSolutions[topSolutions.length - 1].core;
+          if (bounds.maxFreeDays < worstKept.freeDaysCount) return;
+          if (bounds.maxFreeDays === worstKept.freeDaysCount) {
+            if (bounds.minLightest > worstKept.lightestDaySessions) return;
+            if (bounds.minLightest === worstKept.lightestDaySessions) {
+              if (bounds.maxDayScore < worstKept.dayScore) return;
+              if (
+                bounds.maxDayScore === worstKept.dayScore &&
+                !canBeatMinAvg(unitIndex, curStartSum, curMeetingCount, worstKept.avgStartMinutes)
+              ) {
+                return;
+              }
+            }
+          }
+        } else {
+          const bestKept = topSolutions[0].core;
+          if (bounds.maxFreeDays < bestKept.freeDaysCount) return;
           if (
-            bounds.minLightest === worstKept.lightestDaySessions &&
-            bounds.maxDayScore < getFreeDayScore(worstKept)
+            bounds.maxFreeDays === bestKept.freeDaysCount &&
+            bounds.minLightest > bestKept.lightestDaySessions
           ) {
             return;
           }
         }
-      } else {
-        const bestKept = topSolutions[0].core;
-        if (bounds.maxFreeDays < bestKept.freeDaysCount) return;
-        if (
-          bounds.maxFreeDays === bestKept.freeDaysCount &&
-          bounds.minLightest > bestKept.lightestDaySessions
-        ) {
+      } else if (normPreference === 'early_friday') {
+        const minFriEnd = curFridayEnd > remMinFridayEnd[unitIndex] ? curFridayEnd : remMinFridayEnd[unitIndex];
+        const minFriCnt = dayMeetingCounts[4] + remMinFridayCount[unitIndex];
+        if (isFull) {
+          const worstKept = topSolutions[topSolutions.length - 1].core;
+          if (minFriEnd > worstKept.fridayEndMinutes) return;
+          if (minFriEnd === worstKept.fridayEndMinutes) {
+            if (minFriCnt > worstKept.fridaySessionsCount) return;
+            if (
+              minFriCnt === worstKept.fridaySessionsCount &&
+              !canBeatMinAvg(unitIndex, curStartSum, curMeetingCount, worstKept.avgStartMinutes)
+            ) {
+              return;
+            }
+          }
+        } else if (minFriEnd > topSolutions[0].core.fridayEndMinutes) {
           return;
+        }
+      } else if (isFull) {
+        const worstKept = topSolutions[topSolutions.length - 1].core;
+        if (normPreference === 'afternoon') {
+          if (!canBeatMaxAvg(unitIndex, curStartSum, curMeetingCount, worstKept.avgStartMinutes)) return;
+        } else {
+          if (!canBeatMinAvg(unitIndex, curStartSum, curMeetingCount, worstKept.avgStartMinutes)) return;
         }
       }
     }
 
-    if (unitIndex === searchUnits.length) {
-      considerLeafSolution(currentMeetings, currentAssignment);
+    if (unitIndex === unitCount) {
+      considerLeafSolution();
       return;
     }
 
     const unit = searchUnits[unitIndex];
-    const orderedOptions = usesDynamicOrdering
-      ? [...unit.options].sort(
-          (a, b) => scoreOptionForOrdering(a, unitIndex) - scoreOptionForOrdering(b, unitIndex)
-        )
-      : unit.options; // pre-sorted once above — see comment on NODE_BUDGET
+    const opts = unit.options;
+    let orderedOptions = opts;
+    if (usesDynamicOrdering && opts.length > 1) {
+      orderedOptions = opts.slice().sort(
+        (a, b) => scoreOptionForOrdering(a, unitIndex) - scoreOptionForOrdering(b, unitIndex)
+      );
+    }
 
-    for (const option of orderedOptions) {
+    for (let oi = 0; oi < orderedOptions.length; oi++) {
       if (searchLimited) return;
+      const option = orderedOptions[oi];
+      if (!canOptionFit(option)) continue;
 
-      const overlapCheck = checkOptionOverlap(option, currentMeetings);
+      const mCount = option._mCount;
+      for (let k = 0; k < mCount; k++) {
+        const d = option._mDay[k];
+        if (d >= 0) {
+          dayStarts[d].push(option._mStart[k]);
+          dayEnds[d].push(option._mEnd[k]);
+        }
+      }
+      const prevFriEnd = curFridayEnd;
+      if (option._fridayEnd > curFridayEnd) curFridayEnd = option._fridayEnd;
+      curStartSum += option._startSum;
+      curMeetingCount += mCount;
+      const dc = option._dayCounts;
+      dayMeetingCounts[0] += dc[0];
+      dayMeetingCounts[1] += dc[1];
+      dayMeetingCounts[2] += dc[2];
+      dayMeetingCounts[3] += dc[3];
+      dayMeetingCounts[4] += dc[4];
+      currentAssignment[unitIndex] = option;
 
-      if (!overlapCheck.clashes) {
-        const addedMeetings = option.meetings.map(m => ({
-          ...m,
-          module: option.module,
-          activity: option.activity,
-          period: option.period,
-          group: option.group
-        }));
+      backtrack(unitIndex + 1);
 
-        currentMeetings.push(...addedMeetings);
-        currentAssignment.push(option);
-
-        const optCounts = option._dayCounts;
-        dayMeetingCounts[0] += optCounts[0];
-        dayMeetingCounts[1] += optCounts[1];
-        dayMeetingCounts[2] += optCounts[2];
-        dayMeetingCounts[3] += optCounts[3];
-        dayMeetingCounts[4] += optCounts[4];
-
-        backtrack(unitIndex + 1);
-
-        dayMeetingCounts[0] -= optCounts[0];
-        dayMeetingCounts[1] -= optCounts[1];
-        dayMeetingCounts[2] -= optCounts[2];
-        dayMeetingCounts[3] -= optCounts[3];
-        dayMeetingCounts[4] -= optCounts[4];
-
-        currentAssignment.pop();
-        currentMeetings.length -= addedMeetings.length;
-      } else {
-        if (clashTracker.length < 50) {
-          clashTracker.push({
-            moduleA: option.module,
-            activityA: option.activity,
-            periodA: option.period,
-            groupA: option.group,
-            meetingA: overlapCheck.m1,
-            moduleB: overlapCheck.m2.module,
-            activityB: overlapCheck.m2.activity,
-            periodB: overlapCheck.m2.period,
-            groupB: overlapCheck.m2.group,
-            meetingB: overlapCheck.m2,
-            conflictReason: `${option.module} (${option.period || option.activity} · ${option.group}) on ${overlapCheck.m1.day} ${overlapCheck.m1.time} overlaps with ${overlapCheck.m2.module} (${overlapCheck.m2.period || overlapCheck.m2.activity} · ${overlapCheck.m2.group}) on ${overlapCheck.m2.day} ${overlapCheck.m2.time}`
-          });
+      dayMeetingCounts[0] -= dc[0];
+      dayMeetingCounts[1] -= dc[1];
+      dayMeetingCounts[2] -= dc[2];
+      dayMeetingCounts[3] -= dc[3];
+      dayMeetingCounts[4] -= dc[4];
+      curMeetingCount -= mCount;
+      curStartSum -= option._startSum;
+      curFridayEnd = prevFriEnd;
+      for (let k = mCount - 1; k >= 0; k--) {
+        const d = option._mDay[k];
+        if (d >= 0) {
+          dayStarts[d].pop();
+          dayEnds[d].pop();
         }
       }
     }
   }
 
-  backtrack(0);
+  // Only run search if unit propagation didn't already prove impossibility.
+  if (propagated.feasible) {
+    backtrack(0);
+  }
 
   const searchTimeMs = Math.round(performance.now() - searchStartTime);
-  // If we never hit NODE_BUDGET or TIME_BUDGET_MS, backtrack(0) only
-  // returned because it had genuinely finished the whole tree — the top
-  // solution is therefore PROVABLY optimal, not just "best of what we had
-  // time to look at". This is the confidence signal: report it alongside
-  // how many nodes that took, rather than leaving it implicit.
   const isGuaranteedOptimal = !searchLimited;
 
   if (topSolutions.length === 0) {

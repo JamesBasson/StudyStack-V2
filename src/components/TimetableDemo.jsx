@@ -9,36 +9,43 @@ const periodStart = (p) => 450 + (p - 1) * 60;
 const periodEnd = (p) => periodStart(p) + 50;
 
 const MODULES = [
-  { code: 'COS 132', bg: '#eff6ff', border: '#bfdbfe', text: '#1e40af', swatch: '#3b82f6', room: 'IT 2-26' },
-  { code: 'WTW 114', bg: '#f0fdf4', border: '#bbf7d0', text: '#166534', swatch: '#22c55e', room: 'Centenary 4-15' },
-  { code: 'STK 110', bg: '#fffbeb', border: '#fde68a', text: '#92400e', swatch: '#f59e0b', room: 'Aldoel 2-14' },
-  { code: 'INF 154', bg: '#faf5ff', border: '#e9d5ff', text: '#6b21a8', swatch: '#a855f7', room: 'IT 4-40' },
+  { code: 'COS 132', bg: '#eff6ff', border: '#bfdbfe', text: '#1e40af', swatch: '#3b82f6', room: 'IT 2-26', pracRoom: 'Informatorium' },
+  { code: 'WTW 114', bg: '#f0fdf4', border: '#bbf7d0', text: '#166534', swatch: '#22c55e', room: 'Centenary 4-15', tutRoom: 'Thuto 1-1' },
+  { code: 'STK 110', bg: '#fffbeb', border: '#fde68a', text: '#92400e', swatch: '#f59e0b', room: 'Aldoel 2-14', pracRoom: 'EMS 2-15' },
+  { code: 'INF 154', bg: '#faf5ff', border: '#e9d5ff', text: '#6b21a8', swatch: '#a855f7', room: 'IT 4-40', pracRoom: 'IT Lab 3' },
 ];
 const TYPES = { L: 'Lecture', P: 'Practical', T: 'Tutorial' };
 const SHORT_TYPES = { L: 'Lec', P: 'Prac', T: 'Tut' };
 
+const getRoom = (mod, type) => {
+  if (type === 'P' && mod.pracRoom) return mod.pracRoom;
+  if (type === 'T' && mod.tutRoom) return mod.tutRoom;
+  return mod.room;
+};
+
 // One string per weekday (Mon to Fri). Token = module index, type, period or period-range.
-// Every option has the same 17 periods of teaching so the comparison is fair.
+// All 12 options are clash-free combinations drawn from the SAME 4-module group catalog
+// (17 periods each, identical lecture/practical/tutorial counts, coherent lecture groups).
 const RAW = {
   morning: [
-    ['0L1 1L2 2L3', '3L1 1L2 0P3-4', '0L1 2P2-3 1T4', '1L1 3L2 2L3', '0L1 3P2-3'],
-    ['3L1 0L2 1L3 2L4', '0L1 1L2 3P3-4', '2P1-2 1T3', '1L1 0L2 2L3', '3L1 0P2-3'],
-    ['0L1 1L2 3L3 0P4-5', '1L1 2L2 3P3-4', '0L1 2P2-3 1T4', '1L1 0L2 2L3', '3L1'],
+    ['0L1 1L2 0P3-4', '0L1 2L4 3L5', '1L1 1T2 2P3-4', '1L1 2L4 3L5', '0L1 3P2-3'],
+    ['0L2 1L3', '3L1 0L2 1L3', '2L1 1T2 2P3-4', '0L2 1L3 3P4-5 0P6-7', '3L1 2L2'],
+    ['0L2 1L3', '3L1 0L2 1L3', '2L1 1T2 2P3-4 0P6-7', '0L2 1L3 3P4-5', '3L1 2L2'],
   ],
   afternoon: [
-    ['0L5 1L6 2L7 0P8-9', '3L5 1L6 2P7-8', '0L5 3P6-7 1T9', '1L5 3L6 2L7', '0L5'],
-    ['3L5 0L6 1L7 2L8', '0L6 1L7 0P8-9', '2P6-7 1T8', '1L6 0L7 2L8', '3L6 3P7-8'],
-    ['0L5 1L6 2L7', '3L5 0L6 1L7 0P9-10', '2P5-6 1T7', '1L6 2L7 3L8', '0L6 3P7-8'],
+    ['0L5 1L6 2L7 3L8', '1T4 0L5 1L6 0P7-8', '3P8-9', '0L5 1L6 2L7 3L8', '2P6-7'],
+    ['0L5 1L6 2L7 3L8', '1T4 0L5 1L6 2P7-8', '0P6-7 3P8-9', '0L5 1L6 2L7 3L8', ''],
+    ['0L5 1L6 2L7 3L8', '1T4 0L5 1L6 3P8-9', '0P6-7', '0L5 1L6 2L7 3L8', '2P6-7'],
   ],
   freeday: [
-    ['0L2 1L3 2L4 3L6 0P7-8', '0L2 1L3 2P5-6 3P7-8', '', '0L3 1L4 2L5 3L6 1T7', ''],
-    ['', '0L3 1L4 2L5 0P7-8', '3L2 0L3 1L4 2P6-7 1T8', '0L3 1L4 2L5 3L6 3P7-8', ''],
-    ['0L2 1L3 2L4 3L5 0P7-8', '', '0L2 1L3 2P5-6 3P7-8', '', '0L2 1L3 2L4 3L5 1T6'],
+    ['0L2 1L3 1T7', '0L2 1L3 2L4 3L5 3P8-9', '', '0L2 1L3 2L4 3L5 0P6-7 2P8-9', ''],
+    ['0L2 1L3 1T7 2P8-9', '0L2 1L3 2L4 3L5 3P8-9', '', '0L2 1L3 2L4 3L5 0P6-7', ''],
+    ['0L2 1L3 2P8-9', '0L2 1L3 2L4 3L5 3P8-9', '', '0L2 1L3 2L4 3L5 0P6-7 1T8', ''],
   ],
   earlyfriday: [
-    ['0L2 1L3 2L5 0P7-8', '3L3 1L4 2P6-7', '0L2 3P4-5 1T7', '0L3 1L4 3L6', '2L1'],
-    ['0L2 1L3 0P5-6', '0L3 1L4 2P6-7', '1L3 3P5-6 1T8', '0L2 3L4 2L5', '3L1 2L2'],
-    ['2L3 3L4 0P6-7', '0L2 1L3 3P5-6', '0L3 2L4 2P6-7 1T9', '1L3 3L5', '0L1 1L2'],
+    ['3L1 0L2 1L3 1T7', '0L2 1L3 2L4 2P7-8', '3L2 3P3-4', '0L2 1L3 2L4 0P6-7', ''],
+    ['3L1 0L2 1L3 2L7', '0L2 1L3 1T4', '3L2 2P3-4 0P6-7', '0L2 1L3 3P4-5 2L7', ''],
+    ['3L1 0L2 1L3 1T7', '0L2 1L3 2L4 2P7-8', '3L2 3P3-4 0P6-7', '0L2 1L3 2L4', ''],
   ],
 };
 
@@ -56,10 +63,10 @@ const parse = (week) =>
   );
 
 export const PREFERENCES = [
-  { id: 'morning', label: 'Morning', blurb: 'Everything starts at 07:30 and wraps up before lunch, so your afternoons are yours.' },
-  { id: 'afternoon', label: 'Afternoon', blurb: 'Nothing before 11:30. Sleep in, then work through a compact afternoon block.' },
-  { id: 'freeday', label: 'Free Day', blurb: 'Classes are packed into three days, which frees up two whole weekdays.' },
-  { id: 'earlyfriday', label: 'Early Friday', blurb: 'Mondays to Thursdays carry the load so Friday is done by mid-morning.' },
+  { id: 'morning', label: 'Morning', blurb: 'Starts at 07:30 for the earliest daily finish — Option 1 wraps up completely by 12:20.' },
+  { id: 'afternoon', label: 'Afternoon', blurb: 'Nothing before 10:30. Sleep in, then move through a later afternoon block.' },
+  { id: 'freeday', label: 'Free Day', blurb: 'Packs classes into three days to free up both Wednesday and Friday completely.' },
+  { id: 'earlyfriday', label: 'Early Friday', blurb: 'Clears Friday completely when your modules allow it — while finishing earlier on other days.' },
 ];
 
 function summarise(sessions) {
@@ -220,11 +227,12 @@ export function TimetableDemo({ onLaunchGenerator, preference, onPreferenceChang
           ))}
           {sessions.map((s, i) => {
             const timeRange = `${fmt(periodStart(s.start))}–${fmt(periodEnd(s.end))}`;
+            const room = getRoom(s.mod, s.type);
             return (
               <div
                 key={i}
                 className="td-session"
-                title={`${s.mod.code} ${TYPES[s.type]} · ${s.mod.room} · ${timeRange}`}
+                title={`${s.mod.code} ${TYPES[s.type]} · ${room} · ${timeRange}`}
                 style={{
                   gridColumn: s.day + 2,
                   gridRow: `${s.start + 1} / ${s.end + 2}`,
@@ -237,7 +245,7 @@ export function TimetableDemo({ onLaunchGenerator, preference, onPreferenceChang
                   <span className="td-session-code">{s.mod.code}</span>
                   <span className="td-session-type">{SHORT_TYPES[s.type]}</span>
                 </div>
-                <div className="td-session-room">{s.mod.room}</div>
+                <div className="td-session-room">{room}</div>
               </div>
             );
           })}
@@ -252,7 +260,7 @@ export function TimetableDemo({ onLaunchGenerator, preference, onPreferenceChang
         </div>
         <button type="button" className="td-cta" onClick={onLaunchGenerator}>Generate yours from your PDF →</button>
       </div>
-      <p className="td-note">Sample modules and venues for illustration. Your real timetable comes from your own PDF.</p>
+      <p className="td-note">All 12 options are clash-free schedules generated from the same sample 4-module dataset (17 periods each). Your real timetable comes from your own PDF.</p>
     </div>
   );
 }
